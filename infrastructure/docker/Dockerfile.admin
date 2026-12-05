@@ -1,0 +1,35 @@
+# Quantum Gateway Admin - Next.js
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Install dependencies
+COPY apps/admin/package*.json ./
+# NOTE (5 Dec 2026): `npm ci` needs a package-lock.json, but apps/admin
+# has none — `npm ci` fails. Use npm install until a lockfile is committed.
+RUN npm install --legacy-peer-deps
+
+# Copy source
+COPY apps/admin/ ./
+
+# Build
+RUN npm run build
+
+# Production stage
+FROM node:20-alpine AS runner
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+# Copy built assets
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
+
+EXPOSE 3000
+
+ENV PORT=3000
+ENV HOSTNAME="0.0.0.0"
+
+CMD ["node", "server.js"]

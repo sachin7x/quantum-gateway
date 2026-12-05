@@ -1,0 +1,373 @@
+# Quantum Gateway - Production-Ready Docker Compose
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: quantum-postgres
+    environment:
+      POSTGRES_DB: quantum_gateway
+      POSTGRES_USER: quantum
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quantum -d quantum_gateway"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - quantum-network
+
+  # Redis Cache & Queue
+  redis:
+    image: redis:7-alpine
+    container_name: quantum-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - quantum-network
+
+  # Quantum Gateway API
+  gateway:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.gateway
+    container_name: quantum-gateway
+    environment:
+      DATABASE_URL: postgresql+asyncpg://quantum:${POSTGRES_PASSWORD:-dev_password}@postgres:5432/quantum_gateway
+      REDIS_URL: redis://redis:6379/0
+      
+      JWT_PRIVATE_KEY: "file:///run/secrets/jwt_private_key"
+      JWT_PUBLIC_KEY: "file:///run/secrets/jwt_public_key"
+      
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}
+      
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      TOGETHER_API_KEY: ${TOGETHER_API_KEY}
+      # NOTE (5 Dec 2026): FIREWORKS_API_KEY / DEEPSEEK_API_KEY / ZAI_API_KEY
+      # were removed here — no adapter in packages/providers reads them
+      # (router registers only vLLM, OpenRouter, Together, custom OpenAI-compat).
+      # Re-add them only after a matching adapter exists.
+
+      # Local model upstream on the Mac host (ollama-proxy :11435).
+      # host.docker.internal is REQUIRED inside Docker — plain localhost
+      # would point at the gateway container itself.
+      QG_PROXY_ENABLED: "${QG_PROXY_ENABLED:-true}"
+      QG_PROXY_URL: ${QG_PROXY_URL:-http://host.docker.internal:11435/v1}
+      QG_PROXY_API_KEY: ${QG_PROXY_API_KEY:-}
+
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3003}
+      
+      VLLM_GLM_ENABLED: "${VLLM_GLM_ENABLED:-false}"
+      VLLM_GLM_URL: ${VLLM_GLM_URL:-http://vllm-glm:8000/v1}
+      VLLM_GLM_MODEL: ${VLLM_GLM_MODEL:-glm-4-flash}
+      VLLM_QWEN_ENABLED: "${VLLM_QWEN_ENABLED:-false}"
+      VLLM_QWEN_URL: ${VLLM_QWEN_URL:-http://vllm-qwen:8000/v1}
+      VLLM_QWEN_MODEL: ${VLLM_QWEN_MODEL:-qwen2.5-72b-instruct}
+      VLLM_LLAMA_ENABLED: "${VLLM_LLAMA_ENABLED:-false}"
+      VLLM_LLAMA_URL: ${VLLM_LLAMA_URL:-http://vllm-llama:8000/v1}
+      VLLM_LLAMA_MODEL: ${VLLM_LLAMA_MODEL:-meta-llama/Meta-Llama-3.1-70B-Instruct}
+      VLLM_NEMOTRON_ENABLED: "${VLLM_NEMOTRON_ENABLED:-false}"
+      VLLM_NEMOTRON_URL: ${VLLM_NEMOTRON_URL:-http://vllm-nemotron:8000/v1}
+      VLLM_NEMOTRON_MODEL: ${VLLM_NEMOTRON_MODEL:-nvidia/Nemotron-3-Ultra}
+      
+      OPENROUTER_ENABLED: "${OPENROUTER_ENABLED:-true}"
+      TOGETHER_ENABLED: "${TOGETHER_ENABLED:-true}"
+      # (FIREWORKS/DEEPSEEK/ZAI *_ENABLED flags removed 5 Dec 2026 — no adapter exists.)
+      
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SQL_ECHO: "false"
+      
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      SITE_URL: ${SITE_URL:-https://quantum-gateway.io}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - quantum-network
+    secrets:
+      - jwt_private_key
+      - jwt_public_key
+
+  # Self-hosted vLLM Providers
+  vllm-glm:
+    image: vllm/vllm-openai:latest
+    container_name: vllm-glm
+    command: >
+      python -m vllm.entrypoints.openai.api_server
+      --model Zai/GLM-4-Flash
+      --tensor-parallel-size 2
+      --gpu-memory-utilization 0.9
+      --max-model-len 262144
+      --enable-prefix-caching
+      --port 8000
+      --host 0.0.0.0
+    environment:
+      - HF_TOKEN=${HF_TOKEN}
+      - CUDA_VISIBLE_DEVICES=0,1
+    ports:
+      - "8001:8000"
+    networks:
+      - quantum-network
+    profiles:
+      - gpu
+    depends_on:
+      - gateway
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  vllm-qwen:
+    image: vllm/vllm-openai:latest
+    container_name: vllm-qwen
+    command: >
+      python -m vllm.entrypoints.openai.api_server
+      --model Qwen/Qwen2.5-72B-Instruct
+      --tensor-parallel-size 2
+      --gpu-memory-utilization 0.9
+      --max-model-len 131072
+      --enable-prefix-caching
+      --port 8000
+      --host 0.0.0.0
+    environment:
+      - HF_TOKEN=${HF_TOKEN}
+      - CUDA_VISIBLE_DEVICES=2,3
+    ports:
+      - "8002:8000"
+    networks:
+      - quantum-network
+    profiles:
+      - gpu
+    depends_on:
+      - gateway
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  vllm-llama:
+    image: vllm/vllm-openai:latest
+    container_name: vllm-llama
+    command: >
+      python -m vllm.entrypoints.openai.api_server
+      --model meta-llama/Meta-Llama-3.1-70B-Instruct
+      --tensor-parallel-size 2
+      --gpu-memory-utilization 0.9
+      --max-model-len 131072
+      --enable-prefix-caching
+      --port 8000
+      --host 0.0.0.0
+    environment:
+      - HF_TOKEN=${HF_TOKEN}
+      - CUDA_VISIBLE_DEVICES=4,5
+    ports:
+      - "8003:8000"
+    networks:
+      - quantum-network
+    profiles:
+      - gpu
+    depends_on:
+      - gateway
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  vllm-nemotron:
+    image: vllm/vllm-openai:latest
+    container_name: vllm-nemotron
+    command: >
+      python -m vllm.entrypoints.openai.api_server
+      --model nvidia/Nemotron-3-Ultra
+      --tensor-parallel-size 4
+      --gpu-memory-utilization 0.9
+      --max-model-len 131072
+      --enable-prefix-caching
+      --port 8000
+      --host 0.0.0.0
+    environment:
+      - HF_TOKEN=${HF_TOKEN}
+      - CUDA_VISIBLE_DEVICES=0,1,2,3
+    ports:
+      - "8004:8000"
+    networks:
+      - quantum-network
+    profiles:
+      - gpu
+    depends_on:
+      - gateway
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+  # SGLang for DeepSeek (FP8 optimized)
+  sglang-deepseek:
+    image: lmsysorg/sglang:latest
+    container_name: sglang-deepseek
+    command: >
+      python -m sglang.launch_server
+      --model-path deepseek-ai/DeepSeek-V4.1-Flash-1017
+      --tp-size 8
+      --mem-fraction-static 0.88
+      --dtype fp8
+      --context-length 262144
+      --enable-flashinfer
+      --port 8000
+      --host 0.0.0.0
+    environment:
+      - HF_TOKEN=${HF_TOKEN}
+      - CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
+    ports:
+      - "8005:8000"
+    networks:
+      - quantum-network
+    profiles:
+      - gpu
+    depends_on:
+      - gateway
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+  # Next.js Dashboard
+  dashboard:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.dashboard
+    container_name: quantum-dashboard
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://gateway:8000}
+      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-ws://gateway:8000}
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - gateway
+    networks:
+      - quantum-network
+
+  # Admin Panel
+  admin:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.admin
+    container_name: quantum-admin
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://gateway:8000}
+    ports:
+      # 3003, not 3001 — port 3001 is already used on this Mac by FreeLLMAPI (5 Dec 2026)
+      - "3003:3000"
+    depends_on:
+      - gateway
+    networks:
+      - quantum-network
+
+  # Prometheus Monitoring
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: quantum-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--web.enable-lifecycle'
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    networks:
+      - quantum-network
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:latest
+    container_name: quantum-grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+    ports:
+      - "3002:3000"
+    volumes:
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - quantum-network
+
+  # Loki Logging
+  loki:
+    image: grafana/loki:latest
+    container_name: quantum-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/local-config.yaml:/etc/loki/local-config.yaml
+      - loki_data:/loki
+    networks:
+      - quantum-network
+
+  # Promtail (Log shipping)
+  promtail:
+    image: grafana/promtail:latest
+    container_name: quantum-promtail
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./promtail/config.yml:/etc/promtail/config.yml
+      - /var/log:/var/log
+    depends_on:
+      - loki
+    networks:
+      - quantum-network
+
+networks:
+  quantum-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+  loki_data:
+
+secrets:
+  jwt_private_key:
+    file: ./secrets/jwt_private_key.pem
+  jwt_public_key:
+    file: ./secrets/jwt_public_key.pem

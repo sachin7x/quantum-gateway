@@ -1,0 +1,59 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: gateway
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: gateway
+          __path__: /var/log/gateway/*.log
+
+  - job_name: vllm
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: vllm
+          __path__: /var/log/vllm/*.log
+
+  - job_name: sglang
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: sglang
+          __path__: /var/log/sglang/*.log
+
+  - job_name: postgres
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: postgres
+          __path__: /var/log/postgresql/*.log
+
+  - job_name: redis
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: redis
+          __path__: /var/log/redis/*.log
+
+  - job_name: docker
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: docker
+          __path__: /var/log/containers/*.log
+

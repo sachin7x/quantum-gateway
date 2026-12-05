@@ -1,0 +1,90 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'quantum-gateway'
+    environment: 'production'
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+rule_files:
+  - "rules/*.yml"
+
+scrape_configs:
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  - job_name: 'gateway'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['gateway:8000']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'gateway'
+
+  - job_name: 'vllm-glm'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['vllm-glm:8000']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'vllm-glm'
+
+  - job_name: 'vllm-qwen'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['vllm-qwen:8000']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'vllm-qwen'
+
+  - job_name: 'vllm-llama'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['vllm-llama:8000']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'vllm-llama'
+
+  - job_name: 'vllm-nemotron'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['vllm-nemotron:8000']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'vllm-nemotron'
+
+  - job_name: 'sglang-deepseek'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['sglang-deepseek:8000']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'sglang-deepseek'
+
+  - job_name: 'postgres'
+    static_configs:
+      - targets: ['postgres:5432']
+
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis:6379']
+
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['host.docker.internal:9100']
+
+  - job_name: 'cadvisor'
+    static_configs:
+      - targets: ['host.docker.internal:8080']
+

@@ -1,0 +1,12 @@
+{
+  "enabledMcpjsonServers": [
+    "code-review-graph",
+    "arxiv-search",
+    "reddit-mcp-buddy"
+  ],
+  "permissions": {
+    "allow": [
+      "Bash(pip install *)"
+    ]
+  }
+}
