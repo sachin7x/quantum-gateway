@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""
+Quantum Gateway CLI (qg) - Manage your AI inference gateway.
+"""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+import click
+import httpx
+from rich.console import Console
+from rich.table import Table
+from rich.panel import Panel
+
+console = Console()
+
+# Default configuration
+DEFAULT_BASE_URL = "http://localhost:8000"
+DEFAULT_CONFIG_DIR = Path.home() / ".config" / "quantum-gateway"
+CONFIG_FILE = DEFAULT_CONFIG_DIR / "config.json"
+
+
+def load_config() -> dict:
+    """Load CLI configuration."""
+    if CONFIG_FILE.exists():
+        return json.loads(CONFIG_FILE.read_text())
+    return {}
+
+
+def save_config(config: dict):
+    """Save CLI configuration."""
+    DEFAULT_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_FILE.write_text(json.dumps(config, indent=2))
+
+
+def get_base_url() -> str:
+    """Get gateway base URL from config or env."""
+    config = load_config()
+    return config.get("base_url", os.getenv("QG_BASE_URL", DEFAULT_BASE_URL))
+
+
+def get_api_key() -> Optional[str]:
+    """Get API key from config or env."""
+    config = load_config()
+    return config.get("api_key", os.getenv("QG_API_KEY"))
+
+
+@click.group()
+@click.version_option(version="1.0.0", prog_name="qg")
+def cli():
+    """Quantum Gateway CLI - Multi-provider AI inference gateway management."""
+    pass
+
+
+@cli.command()
+@click.option("--base-url", default=DEFAULT_BASE_URL, help="Gateway base URL")
+@click.option("--api-key", help="API key for authentication")
+def configure(base_url: str, api_key: str):
+    """Configure CLI defaults."""
+    config = load_config()
+    if base_url:
+        config["base_url"] = base_url
+    if api_key:
+        config["api_key"] = api_key
+    save_config(config)
+    console.print(f"[green]Configuration saved to {CONFIG_FILE}[/green]")
+    console.print(f"  Base URL: {config.get('base_url')}")
+    console.print(f"  API Key: {'***' if config.get('api_key') else 'Not set'}")
+
+
+@cli.command()
+@click.option("--base-url", default=None, help="Gateway base URL")
+def health(base_url: str):
+    """Check gateway health."""
+    url = base_url or get_base_url()
+    try:
+        r = httpx.get(f"{url}/health", timeout=5.0)
+        if r.status_code == 200:
+            data = r.json()
+            console.print(Panel(f"[green]Status: {data.get('status')}[/green]\nService: {data.get('service')}", title="Health Check"))
+        else:
+            console.print(f"[red]Health check failed: {r.status_code}[/red]")
+    except Exception as e:
+        console.print(f"[red]Connection failed: {e}[/red]")
+
+
+@cli.command()
+@click.option("--base-url", default=None, help="Gateway base URL")
+def ready(base_url: str):
+    """Check gateway readiness (provider availability)."""
+    url = base_url or get_base_url()
+    try:
+        r = httpx.get(f"{url}/ready", timeout=5.0)
+        if r.status_code == 200:
+            data = r.json()
+            console.print(Panel(
+                f"[green]Status: {data.get('status')}[/green]\n"
+                f"Healthy Providers: {data.get('healthy_providers')}/{data.get('total_providers')}",
+                title="Readiness Check"
+            ))
+        elif r.status_code == 503:
+            data = r.json()
+            console.print(Panel(f"[yellow]Status: {data.get('status')}[/yellow]\nDetail: {data.get('detail')}", title="Not Ready"))
+        else:
+            console.print(f"[red]Ready check failed: {r.status_code}[/red]")
+    except Exception as e:
+        console.print(f"[red]Connection failed: {e}[/red]")
+
+
+@cli.command()
+@click.option("--base-url", default=None, help="Gateway base URL")
+@click.option("--api-key", default=None, help="API key (uses config if not provided)")
+def models(base_url: str, api_key: str):
+    """List available models."""
+    url = base_url or get_base_url()
+    key = api_key or get_api_key()
+    
+    if not key:
+        console.print("[red]API key required. Set with 'qg configure --api-key' or pass --api-key[/red]")
+        return
+    
+    try:
+        r = httpx.get(
+            f"{url}/v1/models",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=10.0
+        )
+        if r.status_code == 200:
+            data = r.json()
+            table = Table(title="Available Models")
+            table.add_column("Model ID", style="cyan")
+            table.add_column("Provider", style="green")
+            table.add_column("Context Window", justify="right")
+            table.add_column("Max Output", justify="right")
+            table.add_column("Capabilities", style="dim")
+            
+            for model in data.get("data", []):
+                perms = [p for p in model.get("permission", []) if p]
+                caps = ", ".join(perms) if perms else "chat"
+                table.add_row(
+                    model.get("id", "N/A"),
+                    model.get("provider", "N/A"),
+                    str(model.get("context_window", "N/A")),
+                    str(model.get("max_output_tokens", "N/A")),
+                    caps
+                )
+            console.print(table)
+        else:
+            console.print(f"[red]Error: {r.status_code} - {r.text}[/red]")
+    except Exception as e:
+        console.print(f"[red]Request failed: {e}[/red]")
+
+
+@cli.command()
+@click.option("--model", required=True, help="Model ID to use")
+@click.option("--message", required=True, help="Message to send")
+@click.option("--base-url", default=None, help="Gateway base URL")
+@click.option("--api-key", default=None, help="API key")
+@click.option("--stream/--no-stream", default=False, help="Stream response")
+@click.option("--max-tokens", default=500, help="Max tokens")
+@click.option("--temperature", default=0.7, help="Temperature")
+def chat(model: str, message: str, base_url: str, api_key: str, stream: bool, max_tokens: int, temperature: float):
+    """Send a chat completion request."""
+    url = base_url or get_base_url()
+    key = api_key or get_api_key()
+    
+    if not key:
+        console.print("[red]API key required[/red]")
+        return
+    
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": message}],
+        "stream": stream,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    
+    try:
+        if stream:
+            console.print("[dim]Streaming response...[/dim]")
+            with httpx.stream(
+                "POST",
+                f"{url}/v1/chat/completions",
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=60.0
+            ) as r:
+                for line in r.iter_lines():
+                    if line.startswith("data: "):
+                        data = line[6:]
+                        if data == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data)
+                            content = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                            if content:
+                                console.print(content, end="")
+                        except json.JSONDecodeError:
+                            pass
+            console.print()
+        else:
+            r = httpx.post(
+                f"{url}/v1/chat/completions",
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=60.0
+            )
+            if r.status_code == 200:
+                data = r.json()
+                content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                usage = data.get("usage", {})
+                console.print(Panel(content, title=f"Response from {model}"))
+                if usage:
+                    console.print(f"[dim]Tokens: {usage.get('prompt_tokens', 0)} prompt + {usage.get('completion_tokens', 0)} completion = {usage.get('total_tokens', 0)} total[/dim]")
+            else:
+                console.print(f"[red]Error: {r.status_code} - {r.text}[/red]")
+    except Exception as e:
+        console.print(f"[red]Request failed: {e}[/red]")
+
+
+@cli.command()
+@click.option("--base-url", default=None, help="Gateway base URL")
+@click.option("--api-key", default=None, help="API key")
+def metrics(base_url: str, api_key: str):
+    """View Prometheus metrics."""
+    url = base_url or get_base_url()
+    try:
+        r = httpx.get(f"{url}/metrics", timeout=10.0)
+        if r.status_code == 200:
+            # Show key metrics
+            lines = r.text.split("\n")
+            key_metrics = [l for l in lines if any(k in l for k in ["request", "latency", "usage", "provider", "model"])]
+            for line in key_metrics[:30]:
+                console.print(line)
+        else:
+            console.print(f"[red]Error: {r.status_code}[/red]")
+    except Exception as e:
+        console.print(f"[red]Request failed: {e}[/red]")
+
+
+@cli.command()
+@click.option("--dockerdir", default="infrastructure/docker", help="Docker compose directory")
+def up(dockerdir: str):
+    """Start gateway with Docker Compose."""
+    compose_path = Path(dockerdir) / "docker-compose.yml"
+    if not compose_path.exists():
+        console.print(f"[red]Docker compose not found at {compose_path}[/red]")
+        return
+    
+    console.print("[cyan]Starting Quantum Gateway stack...[/cyan]")
+    result = subprocess.run(["docker", "compose", "-f", str(compose_path), "up", "-d"], capture_output=True, text=True)
+    if result.returncode == 0:
+        console.print("[green]Gateway started![/green]")
+        console.print("Services: postgres, redis, gateway")
+        console.print("Gateway: http://localhost:8000")
+        console.print("Grafana: http://localhost:3002 (admin/admin)")
+        console.print("Prometheus: http://localhost:9090")
+    else:
+        console.print(f"[red]Failed: {result.stderr}[/red]")
+
+
+@cli.command()
+@click.option("--dockerdir", default="infrastructure/docker", help="Docker compose directory")
+def down(dockerdir: str):
+    """Stop gateway Docker Compose stack."""
+    compose_path = Path(dockerdir) / "docker-compose.yml"
+    result = subprocess.run(["docker", "compose", "-f", str(compose_path), "down"], capture_output=True, text=True)
+    if result.returncode == 0:
+        console.print("[green]Gateway stopped[/green]")
+    else:
+        console.print(f"[red]Failed: {result.stderr}[/red]")
+
+
+@cli.command()
+@click.option("--dockerdir", default="infrastructure/docker", help="Docker compose directory")
+def logs(dockerdir: str):
+    """View gateway logs."""
+    compose_path = Path(dockerdir) / "docker-compose.yml"
+    subprocess.run(["docker", "compose", "-f", str(compose_path), "logs", "-f", "gateway"])
+
+
+@cli.command()
+@click.option("--name", required=True, help="API key name")
+@click.option("--scopes", default="chat:write,models:read,usage:read", help="Comma-separated scopes")
+@click.option("--base-url", default=None, help="Gateway base URL")
+@click.option("--api-key", default=None, help="Admin API key")
+def create_key(name: str, scopes: str, base_url: str, api_key: str):
+    """Create a new API key (requires admin key)."""
+    url = base_url or get_base_url()
+    key = api_key or get_api_key()
+    
+    if not key:
+        console.print("[red]Admin API key required[/red]")
+        return
+    
+    scope_list = [s.strip() for s in scopes.split(",")]
+    payload = {"name": name, "scopes": scope_list}
+    
+    try:
+        r = httpx.post(
+            f"{url}/admin/api-keys",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=10.0
+        )
+        if r.status_code == 201:
+            data = r.json()
+            console.print(Panel(
+                f"[bold]API Key Created[/bold]\n\n"
+                f"Name: {data.get('name')}\n"
+                f"Prefix: {data.get('prefix')}\n"
+                f"Key: {data.get('key')}\n"
+                f"Scopes: {', '.join(data.get('scopes', []))}",
+                title="Success"
+            ))
+        else:
+            console.print(f"[red]Error: {r.status_code} - {r.text}[/red]")
+    except Exception as e:
+        console.print(f"[red]Request failed: {e}[/red]")
+
+
+@cli.command()
+def doctor():
+    """Run diagnostics on gateway setup."""
+    console.print(Panel("Quantum Gateway Diagnostics", style="bold blue"))
+    
+    checks = []
+    
+    # Check Docker
+    try:
+        r = subprocess.run(["docker", "version"], capture_output=True)
+        checks.append(("Docker", r.returncode == 0, "Available" if r.returncode == 0 else "Not installed"))
+    except:
+        checks.append(("Docker", False, "Not installed"))
+    
+    # Check Docker Compose
+    try:
+        r = subprocess.run(["docker", "compose", "version"], capture_output=True)
+        checks.append(("Docker Compose", r.returncode == 0, "Available" if r.returncode == 0 else "Not available"))
+    except:
+        checks.append(("Docker Compose", False, "Not available"))
+    
+    # Check Python
+    checks.append(("Python", sys.version_info >= (3, 11), f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"))
+    
+    # Check uv
+    try:
+        r = subprocess.run(["uv", "--version"], capture_output=True, text=True)
+        checks.append(("uv", r.returncode == 0, r.stdout.strip()))
+    except:
+        checks.append(("uv", False, "Not installed"))
+    
+    # Check config
+    config = load_config()
+    checks.append(("CLI Config", CONFIG_FILE.exists(), f"Base URL: {config.get('base_url', 'Not set')}, API Key: {'Set' if config.get('api_key') else 'Not set'}"))
+    
+    # Check gateway connectivity
+    url = get_base_url()
+    try:
+        r = httpx.get(f"{url}/health", timeout=3.0)
+        checks.append(("Gateway Connection", r.status_code == 200, f"{url} - {'Healthy' if r.status_code == 200 else 'Unhealthy'}"))
+    except:
+        checks.append(("Gateway Connection", False, f"{url} - Unreachable"))
+    
+    # Display results
+    table = Table(title="Diagnostics")
+    table.add_column("Check", style="cyan")
+    table.add_column("Status", justify="center")
+    table.add_column("Details", style="dim")
+    
+    for name, passed, details in checks:
+        status = "[green]✓ PASS[/green]" if passed else "[red]✗ FAIL[/red]"
+        table.add_row(name, status, details)
+    
+    console.print(table)
+    
+    # Overall
+    all_passed = all(p for _, p, _ in checks)
+    if all_passed:
+        console.print("\n[bold green]All checks passed![/bold green]")
+    else:
+        console.print("\n[bold yellow]Some checks failed. Run 'qg up' to start the gateway stack.[/bold yellow]")
+
+
+if __name__ == "__main__":
+    cli()
