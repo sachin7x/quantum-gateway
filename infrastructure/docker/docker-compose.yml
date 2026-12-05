@@ -65,12 +65,13 @@ services:
       # Local model upstream on the Mac host (ollama-proxy :11435).
       # host.docker.internal is REQUIRED inside Docker — plain localhost
       # would point at the gateway container itself.
-      QG_PROXY_ENABLED: "${QG_PROXY_ENABLED:-true}"
+      # DISABLED by default to avoid OOM on model sync with dummy keys.
+      QG_PROXY_ENABLED: "${QG_PROXY_ENABLED:-false}"
       QG_PROXY_URL: ${QG_PROXY_URL:-http://host.docker.internal:11435/v1}
       QG_PROXY_API_KEY: ${QG_PROXY_API_KEY:-}
 
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3003}
-      
+
       VLLM_GLM_ENABLED: "${VLLM_GLM_ENABLED:-false}"
       VLLM_GLM_URL: ${VLLM_GLM_URL:-http://vllm-glm:8000/v1}
       VLLM_GLM_MODEL: ${VLLM_GLM_MODEL:-glm-4-flash}
@@ -83,9 +84,10 @@ services:
       VLLM_NEMOTRON_ENABLED: "${VLLM_NEMOTRON_ENABLED:-false}"
       VLLM_NEMOTRON_URL: ${VLLM_NEMOTRON_URL:-http://vllm-nemotron:8000/v1}
       VLLM_NEMOTRON_MODEL: ${VLLM_NEMOTRON_MODEL:-nvidia/Nemotron-3-Ultra}
-      
-      OPENROUTER_ENABLED: "${OPENROUTER_ENABLED:-true}"
-      TOGETHER_ENABLED: "${TOGETHER_ENABLED:-true}"
+
+      # DISABLED by default - enable only with REAL API keys
+      OPENROUTER_ENABLED: "${OPENROUTER_ENABLED:-false}"
+      TOGETHER_ENABLED: "${TOGETHER_ENABLED:-false}"
       # (FIREWORKS/DEEPSEEK/ZAI *_ENABLED flags removed 5 Dec 2026 — no adapter exists.)
       
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
