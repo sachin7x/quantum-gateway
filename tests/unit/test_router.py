@@ -10,7 +10,6 @@ from packages.providers.base import (
     ModelInfo,
     ProviderHealth,
     ProviderType,
-    StreamChunk,
 )
 from packages.providers.router import ModelRouter, RoutingStrategy
 

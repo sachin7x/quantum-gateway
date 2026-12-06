@@ -3,8 +3,7 @@ FastAPI dependencies for authentication.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import List, Optional
+from datetime import datetime, timezone
 
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,8 +21,8 @@ class AuthContext:
     """Authenticated request context: user + credential used."""
 
     user: User
-    api_key: Optional[APIKey] = None
-    scopes: List[str] = field(default_factory=list)
+    api_key: APIKey | None = None
+    scopes: list[str] = field(default_factory=list)
     auth_method: str = "jwt"  # "jwt" or "api_key"
 
     def has_scope(self, scope: str) -> bool:
@@ -45,7 +44,7 @@ class AuthContext:
 
 async def get_auth_context(
     request: Request,
-    authorization: Optional[str] = Header(None),
+    authorization: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
 ) -> AuthContext:
     """Authenticate via JWT or API key and return full auth context."""
@@ -71,7 +70,7 @@ async def get_current_user(
 
 async def get_current_api_key(
     ctx: AuthContext = Depends(get_auth_context),
-) -> Optional[APIKey]:
+) -> APIKey | None:
     """Get the API key used for this request, if any."""
     return ctx.api_key
 
@@ -119,7 +118,7 @@ async def _authenticate_api_key(token: str, db: AsyncSession) -> AuthContext:
     if key.revoked_at:
         raise HTTPException(status_code=401, detail="API key revoked")
 
-    if key.expires_at and key.expires_at < datetime.utcnow():
+    if key.expires_at and key.expires_at < datetime.now(timezone.utc):
         raise HTTPException(status_code=401, detail="API key expired")
 
     if not verify_api_key(token, key.hash):

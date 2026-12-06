@@ -14,7 +14,7 @@ def _adapter():
 
 
 def _req(**kw):
-    defaults = dict(model="m/x", messages=[{"role": "user", "content": "hi"}])
+    defaults = {"model": "m/x", "messages": [{"role": "user", "content": "hi"}]}
     defaults.update(kw)
     return ChatRequest(**defaults)
 

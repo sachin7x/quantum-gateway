@@ -46,9 +46,8 @@ async def main() -> None:
                 password_hash=ph.hash("dev-password"),
                 name="Dev User",
             )
-            print(f"created user {user.id}")
         else:
-            print(f"user exists {user.id}")
+            pass
 
         # Plan
         plan = (await db.execute(select(Plan).where(Plan.name == DEV_PLAN_NAME))).scalar_one_or_none()
@@ -64,10 +63,8 @@ async def main() -> None:
             )
             db.add(plan)
             await db.flush()
-            print(f"created plan {plan.id}")
         else:
             plan.models = DEV_MODELS
-            print(f"plan exists {plan.id}")
 
         # Subscription
         sub = (await db.execute(
@@ -81,11 +78,9 @@ async def main() -> None:
                 current_period_end=datetime.utcnow() + timedelta(days=365),
             )
             db.add(sub)
-            print("created subscription")
         else:
             sub.status = SubscriptionStatusEnum.ACTIVE
             sub.plan_id = plan.id
-            print("subscription exists, reactivated")
 
         # Bump user plan limits
         user = (await db.execute(select(User).where(User.id == user.id))).scalar_one()
@@ -100,8 +95,6 @@ async def main() -> None:
             name="dev-key",
             scopes=["chat:write", "models:read", "usage:read"],
         )
-        print(f"API_KEY={plaintext}")
-        print(f"USER_ID={user.id}")
 
 
 if __name__ == "__main__":

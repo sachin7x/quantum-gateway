@@ -2,27 +2,26 @@
 Together.ai provider adapter.
 """
 
-from typing import Dict, Any, List
-from .base import (
-    BaseProviderAdapter, 
-    ProviderType, 
-    ModelCapabilities, 
-    ModelInfo, 
-    ProviderHealth,
-    OpenAICompatibleAdapter,
-)
-import httpx
 import time
+from typing import Any
+
+from .base import (
+    ModelCapabilities,
+    ModelInfo,
+    OpenAICompatibleAdapter,
+    ProviderHealth,
+    ProviderType,
+)
 
 
 class TogetherAdapter(OpenAICompatibleAdapter):
     """Adapter for Together.ai API."""
     
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         super().__init__(config)
         self.base_url = config.get("base_url", "https://api.together.xyz/v1")
         self.api_key = config.get("api_key")
-        self._model_cache: List[ModelInfo] = []
+        self._model_cache: list[ModelInfo] = []
         self._cache_time = 0
         self._cache_ttl = 3600  # 1 hour
     
@@ -41,7 +40,7 @@ class TogetherAdapter(OpenAICompatibleAdapter):
             max_output=8192,
         )
     
-    async def list_models(self) -> List[ModelInfo]:
+    async def list_models(self) -> list[ModelInfo]:
         """List models from Together.ai with caching."""
         now = time.time()
         if self._model_cache and (now - self._cache_time) < self._cache_ttl:

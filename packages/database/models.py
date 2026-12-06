@@ -2,24 +2,26 @@
 Database models for Quantum Gateway.
 """
 
-from sqlalchemy import Column, String, DateTime, Integer, Boolean, Text, ForeignKey, Enum as SQLEnum, Index, JSON
-from sqlalchemy.orm import relationship, declarative_base
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+import enum
 import uuid
 from datetime import datetime
-import enum
+
+from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Enum as SQLEnum
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import declarative_base, relationship
 
 Base = declarative_base()
 
 
-class RoleEnum(str, enum.Enum):
+class RoleEnum(enum.StrEnum):
     ADMIN = "admin"
     DEVELOPER = "developer"
     VIEWER = "viewer"
     SERVICE = "service"
 
 
-class SubscriptionStatusEnum(str, enum.Enum):
+class SubscriptionStatusEnum(enum.StrEnum):
     ACTIVE = "active"
     PAST_DUE = "past_due"
     CANCELED = "canceled"
@@ -27,7 +29,7 @@ class SubscriptionStatusEnum(str, enum.Enum):
     INCOMPLETE = "incomplete"
 
 
-class ProviderTypeEnum(str, enum.Enum):
+class ProviderTypeEnum(enum.StrEnum):
     VLLM = "vllm"
     SGLANG = "sglang"
     OPENROUTER = "openrouter"

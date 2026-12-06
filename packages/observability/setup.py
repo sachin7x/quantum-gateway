@@ -4,21 +4,21 @@ Observability setup for Quantum Gateway.
 
 import os
 import time
+from collections.abc import Callable
 from functools import wraps
-from typing import Callable
-from prometheus_client import Counter, Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST
+
+import structlog
 from fastapi import FastAPI, Request, Response
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.instrumentation.redis import RedisInstrumentor
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
-from opentelemetry.instrumentation.redis import RedisInstrumentor
-from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
-import structlog
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from starlette.middleware.base import BaseHTTPMiddleware
-
 
 # Prometheus metrics
 REQUEST_COUNT = Counter(
@@ -90,7 +90,7 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             ).observe(time.time() - start_time)
             
             return response
-        except Exception as e:
+        except Exception:
             REQUEST_COUNT.labels(
                 method=request.method,
                 endpoint=request.url.path,
@@ -120,7 +120,6 @@ def setup_observability(app: FastAPI):
     # Add metrics endpoint
     @app.get("/metrics")
     async def metrics():
-        from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
     
     return app
@@ -132,7 +131,7 @@ def init_tracing():
     service_name = os.getenv("OTEL_SERVICE_NAME", "quantum-gateway")
     
     if otlp_endpoint:
-        from opentelemetry.sdk.resources import Resource, SERVICE_NAME
+        from opentelemetry.sdk.resources import SERVICE_NAME, Resource
         resource = Resource.create({SERVICE_NAME: service_name})
         provider = TracerProvider(resource=resource)
         processor = BatchSpanProcessor(
@@ -180,7 +179,7 @@ def timed(metric_name: str, labels: dict = None):
                 result = await func(*args, **kwargs)
                 return result
             finally:
-                duration = time.time() - start
+                time.time() - start
                 # Could send to custom metric here
         @wraps(func)
         def sync_wrapper(*args, **kwargs):
@@ -189,7 +188,7 @@ def timed(metric_name: str, labels: dict = None):
                 result = func(*args, **kwargs)
                 return result
             finally:
-                duration = time.time() - start
+                time.time() - start
         import asyncio
         if asyncio.iscoroutinefunction(func):
             return async_wrapper

@@ -2,29 +2,28 @@
 OpenRouter provider adapter.
 """
 
-from typing import Dict, Any, List
-from .base import (
-    BaseProviderAdapter, 
-    ProviderType, 
-    ModelCapabilities, 
-    ModelInfo, 
-    ProviderHealth,
-    OpenAICompatibleAdapter,
-)
-import httpx
 import time
+from typing import Any
+
+from .base import (
+    ModelCapabilities,
+    ModelInfo,
+    OpenAICompatibleAdapter,
+    ProviderHealth,
+    ProviderType,
+)
 
 
 class OpenRouterAdapter(OpenAICompatibleAdapter):
     """Adapter for OpenRouter API."""
     
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         super().__init__(config)
         self.base_url = config.get("base_url", "https://openrouter.ai/api/v1")
         self.api_key = config.get("api_key")
         self.site_url = config.get("site_url", "https://quantum-gateway.io")
         self.app_name = config.get("app_name", "Quantum Gateway")
-        self._model_cache: List[ModelInfo] = []
+        self._model_cache: list[ModelInfo] = []
         self._cache_time = 0
         self._cache_ttl = 3600  # 1 hour
     
@@ -44,13 +43,13 @@ class OpenRouterAdapter(OpenAICompatibleAdapter):
             max_output=8192,
         )
     
-    def _get_headers(self) -> Dict[str, str]:
+    def _get_headers(self) -> dict[str, str]:
         headers = super()._get_headers()
         headers["HTTP-Referer"] = self.site_url
         headers["X-Title"] = self.app_name
         return headers
     
-    async def list_models(self) -> List[ModelInfo]:
+    async def list_models(self) -> list[ModelInfo]:
         """List models from OpenRouter with caching."""
         now = time.time()
         if self._model_cache and (now - self._cache_time) < self._cache_ttl:

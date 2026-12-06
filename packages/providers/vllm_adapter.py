@@ -2,23 +2,22 @@
 vLLM provider adapter for self-hosted models.
 """
 
-from typing import Dict, Any, List
-from .base import (
-    BaseProviderAdapter, 
-    ProviderType, 
-    ModelCapabilities, 
-    ModelInfo, 
-    ProviderHealth,
-    OpenAICompatibleAdapter,
-)
-import httpx
 import time
+from typing import Any
+
+from .base import (
+    ModelCapabilities,
+    ModelInfo,
+    OpenAICompatibleAdapter,
+    ProviderHealth,
+    ProviderType,
+)
 
 
 class VLLMAdapter(OpenAICompatibleAdapter):
     """Adapter for self-hosted vLLM instances."""
     
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         super().__init__(config)
         self.model_name = config.get("model_name", "unknown")
         self.tensor_parallel_size = config.get("tensor_parallel_size", 1)
@@ -39,7 +38,7 @@ class VLLMAdapter(OpenAICompatibleAdapter):
             max_output=8192,
         )
     
-    def prepare_request(self, request) -> Dict[str, Any]:
+    def prepare_request(self, request) -> dict[str, Any]:
         """vLLM uses standard OpenAI format with some extensions."""
         data = super().prepare_request(request)
         # vLLM-specific extensions
@@ -49,7 +48,7 @@ class VLLMAdapter(OpenAICompatibleAdapter):
             data["chat_template_kwargs"] = request.chat_template_kwargs
         return data
     
-    async def list_models(self) -> List[ModelInfo]:
+    async def list_models(self) -> list[ModelInfo]:
         """List models from vLLM /v1/models endpoint."""
         client = await self._get_client()
         try:
@@ -113,7 +112,7 @@ class VLLMAdapter(OpenAICompatibleAdapter):
 class GLMVLLMAdapter(VLLMAdapter):
     """GLM-specific vLLM adapter."""
     
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         super().__init__(config)
         self.model_name = config.get("model_name", "glm-4-flash")
     
@@ -132,7 +131,7 @@ class GLMVLLMAdapter(VLLMAdapter):
 class QwenVLLMAdapter(VLLMAdapter):
     """Qwen-specific vLLM adapter."""
     
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         super().__init__(config)
         self.model_name = config.get("model_name", "qwen2.5-72b-instruct")
     
@@ -151,7 +150,7 @@ class QwenVLLMAdapter(VLLMAdapter):
 class LlamaVLLMAdapter(VLLMAdapter):
     """Llama-specific vLLM adapter."""
     
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         super().__init__(config)
         self.model_name = config.get("model_name", "meta-llama/Meta-Llama-3.1-70B-Instruct")
     
@@ -170,7 +169,7 @@ class LlamaVLLMAdapter(VLLMAdapter):
 class NemotronVLLMAdapter(VLLMAdapter):
     """Nemotron-specific vLLM adapter."""
     
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         super().__init__(config)
         self.model_name = config.get("model_name", "nvidia/Nemotron-3-Ultra")
     

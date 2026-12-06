@@ -3,12 +3,14 @@ Base provider adapter for Quantum Gateway.
 Ported and adapted from CATCH infrastructure.
 """
 
+import json
 from abc import ABC, abstractmethod
-from typing import Dict, Any, List, AsyncGenerator, Optional
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
+
 import httpx
-import json
 
 
 class ProviderType(Enum):
@@ -41,7 +43,7 @@ class ModelInfo:
     display_name: str
     capabilities: ModelCapabilities
     provider: str
-    pricing: Dict[str, Any] = field(default_factory=dict)
+    pricing: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -58,29 +60,29 @@ class ProviderHealth:
 class ChatRequest:
     """Normalized chat completion request."""
     model: str
-    messages: List[Dict[str, Any]]
+    messages: list[dict[str, Any]]
     stream: bool = False
     temperature: float = 0.7
     top_p: float = 1.0
-    top_k: Optional[int] = None
-    min_p: Optional[float] = None
-    max_tokens: Optional[int] = None
-    stop: Optional[List[str]] = None
+    top_k: int | None = None
+    min_p: float | None = None
+    max_tokens: int | None = None
+    stop: list[str] | None = None
     presence_penalty: float = 0.0
     frequency_penalty: float = 0.0
     repetition_penalty: float = 1.0
-    seed: Optional[int] = None
-    tools: Optional[List[Dict]] = None
-    tool_choice: Optional[Any] = None
+    seed: int | None = None
+    tools: list[dict] | None = None
+    tool_choice: Any | None = None
     parallel_tool_calls: bool = True
-    response_format: Optional[Dict] = None
+    response_format: dict | None = None
     logprobs: bool = False
-    top_logprobs: Optional[int] = None
+    top_logprobs: int | None = None
     n: int = 1
-    reasoning_effort: Optional[str] = None
-    chat_template_kwargs: Optional[Dict] = None
-    prompt_cache_key: Optional[str] = None
-    user: Optional[str] = None
+    reasoning_effort: str | None = None
+    chat_template_kwargs: dict | None = None
+    prompt_cache_key: str | None = None
+    user: str | None = None
 
 
 @dataclass
@@ -88,8 +90,8 @@ class ChatResponse:
     """Normalized chat completion response."""
     id: str
     model: str
-    choices: List[Dict[str, Any]]
-    usage: Dict[str, int]
+    choices: list[dict[str, Any]]
+    usage: dict[str, int]
     provider: str
 
 
@@ -98,20 +100,20 @@ class StreamChunk:
     """Normalized streaming chunk."""
     id: str
     model: str
-    choices: List[Dict[str, Any]]
-    usage: Optional[Dict[str, int]] = None
+    choices: list[dict[str, Any]]
+    usage: dict[str, int] | None = None
 
 
 class BaseProviderAdapter(ABC):
     """Abstract base class for provider adapters."""
     
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         self.config = config
         self.base_url = config.get("base_url", "").rstrip("/")
         self.api_key = config.get("api_key")
         self.timeout = config.get("timeout", 60.0)
         self.max_retries = config.get("max_retries", 3)
-        self._client: Optional[httpx.AsyncClient] = None
+        self._client: httpx.AsyncClient | None = None
     
     @property
     @abstractmethod
@@ -139,7 +141,7 @@ class BaseProviderAdapter(ABC):
         if self._client and not self._client.is_closed:
             await self._client.aclose()
     
-    def _get_headers(self) -> Dict[str, str]:
+    def _get_headers(self) -> dict[str, str]:
         """Get request headers."""
         headers = {
             "Content-Type": "application/json",
@@ -150,17 +152,17 @@ class BaseProviderAdapter(ABC):
         return headers
     
     @abstractmethod
-    def prepare_request(self, request: ChatRequest) -> Dict[str, Any]:
+    def prepare_request(self, request: ChatRequest) -> dict[str, Any]:
         """Transform normalized request to provider format."""
         pass
     
     @abstractmethod
-    def parse_response(self, response: Dict[str, Any], model: str) -> ChatResponse:
+    def parse_response(self, response: dict[str, Any], model: str) -> ChatResponse:
         """Transform provider response to normalized format."""
         pass
     
     @abstractmethod
-    def parse_stream_chunk(self, chunk: bytes, model: str) -> Optional[StreamChunk]:
+    def parse_stream_chunk(self, chunk: bytes, model: str) -> StreamChunk | None:
         """Parse SSE chunk from provider."""
         pass
     
@@ -180,7 +182,7 @@ class BaseProviderAdapter(ABC):
     async def _sync_chat(
         self,
         client: httpx.AsyncClient,
-        prepared: Dict[str, Any],
+        prepared: dict[str, Any],
         model: str,
     ) -> ChatResponse:
         """Execute non-streaming chat completion."""
@@ -198,7 +200,7 @@ class BaseProviderAdapter(ABC):
                     await self._backoff(attempt)
                     continue
                 raise
-            except httpx.RequestError as e:
+            except httpx.RequestError:
                 if attempt < self.max_retries - 1:
                     await self._backoff(attempt)
                     continue
@@ -207,7 +209,7 @@ class BaseProviderAdapter(ABC):
     async def _stream_chat(
         self,
         client: httpx.AsyncClient,
-        prepared: Dict[str, Any],
+        prepared: dict[str, Any],
         model: str,
     ) -> AsyncGenerator[StreamChunk, None]:
         """Execute streaming chat completion."""
@@ -240,7 +242,7 @@ class BaseProviderAdapter(ABC):
                     await self._backoff(attempt)
                     continue
                 raise
-            except httpx.RequestError as e:
+            except httpx.RequestError:
                 if attempt < self.max_retries - 1:
                     await self._backoff(attempt)
                     continue
@@ -252,7 +254,7 @@ class BaseProviderAdapter(ABC):
         await asyncio.sleep(2 ** attempt * 0.1)
     
     @abstractmethod
-    async def list_models(self) -> List[ModelInfo]:
+    async def list_models(self) -> list[ModelInfo]:
         """List available models from provider."""
         pass
     
@@ -265,7 +267,7 @@ class BaseProviderAdapter(ABC):
 class OpenAICompatibleAdapter(BaseProviderAdapter):
     """Base adapter for OpenAI-compatible providers."""
     
-    def prepare_request(self, request: ChatRequest) -> Dict[str, Any]:
+    def prepare_request(self, request: ChatRequest) -> dict[str, Any]:
         """Standard OpenAI format."""
         data = {
             "model": request.model,
@@ -316,7 +318,7 @@ class OpenAICompatibleAdapter(BaseProviderAdapter):
             
         return data
     
-    def parse_response(self, response: Dict[str, Any], model: str) -> ChatResponse:
+    def parse_response(self, response: dict[str, Any], model: str) -> ChatResponse:
         """Parse standard OpenAI response."""
         return ChatResponse(
             id=response.get("id", f"chatcmpl-{model}"),
@@ -326,7 +328,7 @@ class OpenAICompatibleAdapter(BaseProviderAdapter):
             provider=self.provider_type.value,
         )
     
-    def parse_stream_chunk(self, chunk: bytes, model: str) -> Optional[StreamChunk]:
+    def parse_stream_chunk(self, chunk: bytes, model: str) -> StreamChunk | None:
         """Parse standard OpenAI SSE chunk."""
         try:
             data = json.loads(chunk)

@@ -3,32 +3,30 @@ Quantum Gateway - FastAPI application.
 OpenAI-compatible and Anthropic-compatible API gateway.
 """
 
+import asyncio
 import os
 import time
-from contextlib import asynccontextmanager
-from typing import AsyncGenerator, Optional, Any
-import asyncio
 import uuid
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Any, Optional
 
-from fastapi import FastAPI, Request, Response, HTTPException, Depends, Header
+import stripe
+import structlog
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
-import structlog
-from starlette.middleware.base import BaseHTTPMiddleware
+from pydantic import BaseModel
 
-from packages.providers.base import (
-    ChatRequest, 
-    ChatResponse, 
-    StreamChunk,
-    ModelInfo,
-    ProviderType,
-)
-from packages.providers.router import ModelRouter, RoutingStrategy, create_default_router
 from packages.auth import AuthContext, get_auth_context
-from packages.billing import check_concurrency, record_usage, check_model_access
+from packages.billing import BillingService, check_concurrency, check_model_access, record_usage
 from packages.database import get_db, init_db
-from packages.observability import setup_observability, REQUEST_COUNT, REQUEST_LATENCY
+from packages.observability import setup_observability
+from packages.providers.base import (
+    ChatRequest,
+    ChatResponse,
+)
+from packages.providers.router import RoutingStrategy, create_default_router
 
 # Configure structured logging
 structlog.configure(
@@ -61,7 +59,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     global router
     
     # Initialize database
-    from packages.database import init_db
     await init_db()
     
     # Load configuration
@@ -113,18 +110,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     }
     
     # Create router
-    from packages.providers.router import ModelRouter, RoutingStrategy, create_default_router
     global router
     router = create_default_router(config)
-    # Discover models for providers without static model lists
-    # (openrouter, together, custom OpenAI-compatible upstreams)
-    synced = await router.sync_all_models()
-    if synced:
-        logger.info("models_synced", providers=synced)
+    # Discover models for providers without static model lists (async, non-blocking)
+    # Skip if using dummy keys
+    import asyncio
+    asyncio.create_task(_sync_models_async(router))
     await router.start_health_checks()
     
     # Setup observability (instrumentation only)
-    from packages.observability import setup_observability
     setup_observability(app)
     
     logger.info("gateway_started", version="1.0.0")
@@ -138,6 +132,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await entry.adapter.close()
     
     logger.info("gateway_stopped")
+
+
+async def _sync_models_async(router):
+    """Sync models in background, skip dummy keys."""
+    await asyncio.sleep(2)  # Let health checks start first
+    try:
+        synced = await router.sync_all_models()
+        if synced:
+            logger.info("models_synced", providers=synced)
+    except Exception as e:
+        logger.warning("model_sync_failed", error=str(e))
 
 
 # Create FastAPI app
@@ -263,26 +268,26 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
     temperature: float = 0.7
     top_p: float = 1.0
-    top_k: Optional[int] = None
-    min_p: Optional[float] = None
-    max_tokens: Optional[int] = None
-    max_completion_tokens: Optional[int] = None
-    stop: Optional[list] = None
+    top_k: int | None = None
+    min_p: float | None = None
+    max_tokens: int | None = None
+    max_completion_tokens: int | None = None
+    stop: list | None = None
     presence_penalty: float = 0.0
     frequency_penalty: float = 0.0
     repetition_penalty: float = 1.0
-    seed: Optional[int] = None
-    tools: Optional[list] = None
-    tool_choice: Optional[Any] = None
+    seed: int | None = None
+    tools: list | None = None
+    tool_choice: Any | None = None
     parallel_tool_calls: bool = True
-    response_format: Optional[dict] = None
+    response_format: dict | None = None
     logprobs: bool = False
-    top_logprobs: Optional[int] = None
+    top_logprobs: int | None = None
     n: int = 1
-    reasoning_effort: Optional[str] = None
-    chat_template_kwargs: Optional[dict] = None
-    prompt_cache_key: Optional[str] = None
-    user: Optional[str] = None
+    reasoning_effort: str | None = None
+    chat_template_kwargs: dict | None = None
+    prompt_cache_key: str | None = None
+    user: str | None = None
 
 
 @app.post("/v1/chat/completions")
@@ -330,7 +335,6 @@ async def chat_completions(
                     required_caps["vision"] = True
     
     # Route to provider
-    from packages.providers.router import RoutingStrategy
     try:
         decision = router.route(
             model=request.model,
@@ -338,10 +342,9 @@ async def chat_completions(
             required_capabilities=required_caps,
         )
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=str(e)) from e
     
     # Convert to normalized request
-    from packages.providers.base import ChatRequest
     normalized = ChatRequest(
         model=decision.model_id,
         messages=request.messages,
@@ -449,15 +452,15 @@ class MessagesRequest(BaseModel):
     model: str
     max_tokens: int = 4096
     messages: list
-    system: Optional[str] = None
+    system: str | None = None
     temperature: float = 0.7
     top_p: float = 1.0
-    top_k: Optional[int] = None
-    stop_sequences: Optional[list] = None
+    top_k: int | None = None
+    stop_sequences: list | None = None
     stream: bool = False
-    tools: Optional[list] = None
-    tool_choice: Optional[dict] = None
-    metadata: Optional[dict] = None
+    tools: list | None = None
+    tool_choice: dict | None = None
+    metadata: dict | None = None
 
 
 @app.post("/v1/messages")
@@ -504,7 +507,6 @@ async def messages(
             openai_messages.append({"role": "assistant", "content": msg["content"]})
     
     # Route
-    from packages.providers.router import RoutingStrategy
     try:
         decision = router.route(
             model=request.model,
@@ -514,7 +516,6 @@ async def messages(
         raise HTTPException(status_code=404, detail=str(e))
     
     # Execute
-    from packages.providers.base import ChatRequest
     normalized = ChatRequest(
         model=decision.model_id,
         messages=openai_messages,
@@ -622,8 +623,193 @@ def _format_anthropic_response(result: ChatResponse, request_id: str) -> dict:
 @app.get("/metrics")
 async def metrics():
     """Prometheus metrics endpoint."""
-    from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
+    from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+# ============================================================
+# Stripe Webhooks
+# ============================================================
+
+# Webhook configuration
+WEBHOOK_MAX_BODY_SIZE = 1024 * 1024  # 1 MB (Stripe recommends < 5MB, we're conservative)
+WEBHOOK_TIMESTAMP_TOLERANCE = int(os.getenv("STRIPE_WEBHOOK_TOLERANCE", "300"))  # 5 minutes default
+
+
+async def _check_webhook_rate_limit(request: Request) -> None:
+    """Rate limit webhook endpoint to prevent DoS."""
+    import os
+    import redis.asyncio as redis
+
+    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    r = redis.from_url(redis_url, decode_responses=True)
+
+    # Rate limit by IP (Stripe webhook IPs are known, but defense in depth)
+    client_ip = request.client.host if request.client else "unknown"
+    key = f"webhook_rate:{client_ip}"
+
+    # 100 requests per minute per IP
+    current = await r.incr(key)
+    if current == 1:
+        await r.expire(key, 60)
+
+    if current > 100:
+        await r.close()
+        raise HTTPException(status_code=429, detail="Webhook rate limit exceeded")
+
+    await r.close()
+
+
+async def _verify_webhook_timestamp(sig_header: str) -> None:
+    """Verify webhook timestamp is within tolerance to prevent replay attacks."""
+    import time
+    try:
+        # Stripe signature format: "t=timestamp,v1=signature..."
+        timestamp_str = sig_header.split("t=")[1].split(",")[0]
+        timestamp = int(timestamp_str)
+        now = int(time.time())
+        if abs(now - timestamp) > WEBHOOK_TIMESTAMP_TOLERANCE:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Webhook timestamp outside tolerance ({WEBHOOK_TIMESTAMP_TOLERANCE}s)"
+            )
+    except (IndexError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid stripe-signature timestamp")
+
+
+@app.post("/webhooks/stripe")
+async def stripe_webhook(
+    request: Request,
+    db=Depends(get_db),
+    _rate_limit=Depends(_check_webhook_rate_limit),
+):
+    """Stripe webhook endpoint with signature verification, idempotency, rate limiting, and replay protection."""
+    import structlog
+    logger = structlog.get_logger()
+
+    # Body size limit (prevents memory exhaustion)
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > WEBHOOK_MAX_BODY_SIZE:
+        logger.warning("stripe_webhook_body_too_large", request_id=request.state.request_id, size=content_length)
+        raise HTTPException(status_code=413, detail="Webhook payload too large")
+
+    payload = await request.body()
+    if len(payload) > WEBHOOK_MAX_BODY_SIZE:
+        logger.warning("stripe_webhook_body_too_large", request_id=request.state.request_id, size=len(payload))
+        raise HTTPException(status_code=413, detail="Webhook payload too large")
+
+    sig_header = request.headers.get("stripe-signature")
+
+    if not sig_header:
+        logger.warning("stripe_webhook_missing_signature", request_id=request.state.request_id)
+        raise HTTPException(status_code=400, detail="Missing stripe-signature header")
+
+    # Timestamp verification (replay protection)
+    await _verify_webhook_timestamp(sig_header)
+
+    # Verify signature and construct event
+    try:
+        billing_service = BillingService(db)
+        result = await billing_service.handle_webhook(payload, sig_header)
+    except stripe.error.SignatureVerificationError as e:
+        logger.warning("stripe_webhook_invalid_signature", request_id=request.state.request_id, error=str(e))
+        raise HTTPException(status_code=400, detail="Invalid signature")
+    except ValueError as e:
+        logger.warning("stripe_webhook_validation_error", request_id=request.state.request_id, error=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error("stripe_webhook_error", request_id=request.state.request_id, error=str(e))
+        raise HTTPException(status_code=500, detail="Webhook processing failed")
+
+    logger.info("stripe_webhook_processed", request_id=request.state.request_id, **result)
+    return result
+
+
+# ============================================================
+# Webhook Management (Admin)
+# ============================================================
+
+@app.post("/admin/webhooks/register")
+async def register_stripe_webhook(
+    request: Request,
+    ctx: AuthContext = Depends(get_auth_context),
+    db=Depends(get_db),
+):
+    """Register or update Stripe webhook endpoint (admin only)."""
+    if str(ctx.user.role) != "admin" and getattr(ctx.user.role, "value", None) != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    import structlog
+    logger = structlog.get_logger()
+
+    try:
+        # Get the webhook endpoint URL
+        frontend_url = os.getenv("FRONTEND_URL", "https://dashboard.quantum-gateway.io")
+        webhook_url = f"{frontend_url}/webhooks/stripe"
+
+        # List existing webhook endpoints
+        existing_endpoints = stripe.WebhookEndpoint.list(limit=100)
+
+        # Check if our endpoint already exists
+        for endpoint in existing_endpoints.auto_paging_iter():
+            if endpoint.url == webhook_url:
+                # Update if needed
+                if endpoint.status != "enabled":
+                    stripe.WebhookEndpoint.modify(endpoint.id, enabled=True)
+                logger.info("stripe_webhook_already_registered", endpoint_id=endpoint.id, url=webhook_url)
+                return {"status": "already_registered", "endpoint_id": endpoint.id, "url": webhook_url}
+
+        # Create new webhook endpoint
+        endpoint = stripe.WebhookEndpoint.create(
+            url=webhook_url,
+            enabled_events=[
+                "customer.subscription.created",
+                "customer.subscription.updated",
+                "customer.subscription.deleted",
+                "invoice.paid",
+                "invoice.payment_failed",
+            ],
+            description="Quantum Gateway billing webhook",
+        )
+
+        logger.info("stripe_webhook_registered", endpoint_id=endpoint.id, url=webhook_url)
+        return {"status": "registered", "endpoint_id": endpoint.id, "url": webhook_url}
+
+    except Exception as e:
+        logger.error("stripe_webhook_registration_failed", request_id=request.state.request_id, error=str(e))
+        raise HTTPException(status_code=500, detail="Webhook registration failed")
+
+
+@app.delete("/admin/webhooks/unregister")
+async def unregister_stripe_webhook(
+    request: Request,
+    ctx: AuthContext = Depends(get_auth_context),
+    db=Depends(get_db),
+):
+    """Unregister Stripe webhook endpoint (admin only)."""
+    if str(ctx.user.role) != "admin" and getattr(ctx.user.role, "value", None) != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    import structlog
+    logger = structlog.get_logger()
+
+    try:
+        frontend_url = os.getenv("FRONTEND_URL", "https://dashboard.quantum-gateway.io")
+        webhook_url = f"{frontend_url}/webhooks/stripe"
+
+        existing_endpoints = stripe.WebhookEndpoint.list(limit=100)
+
+        for endpoint in existing_endpoints.auto_paging_iter():
+            if endpoint.url == webhook_url:
+                stripe.WebhookEndpoint.delete(endpoint.id)
+                logger.info("stripe_webhook_unregistered", endpoint_id=endpoint.id, url=webhook_url)
+                return {"status": "unregistered", "endpoint_id": endpoint.id}
+
+        return {"status": "not_found", "url": webhook_url}
+
+    except Exception as e:
+        logger.error("stripe_webhook_unregistration_failed", request_id=request.state.request_id, error=str(e))
+        raise HTTPException(status_code=500, detail="Webhook unregistration failed")
 
 
 # ============================================================

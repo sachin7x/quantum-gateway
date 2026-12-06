@@ -2,21 +2,18 @@
 Usage tracking and concurrency control for Quantum Gateway.
 """
 
-import redis.asyncio as redis
-from typing import Optional, List
 import os
-import json
 from datetime import datetime
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+
+import redis.asyncio as redis
+from sqlalchemy import select
 
 from packages.database.connection import get_db
-from packages.database.models import UsageRecord, User, Plan, Subscription, SubscriptionStatusEnum
-
+from packages.database.models import Plan, Subscription, SubscriptionStatusEnum, UsageRecord, User
 
 # Redis connection for concurrency control
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-redis_client: Optional[redis.Redis] = None
+redis_client: redis.Redis | None = None
 
 
 async def get_redis() -> redis.Redis:
@@ -60,7 +57,7 @@ async def release_concurrency(user_id: str):
     await r.decr(key)
 
 
-async def check_model_access(user_id: str, model_id: Optional[str] = None) -> bool | List[str]:
+async def check_model_access(user_id: str, model_id: str | None = None) -> bool | list[str]:
     """
     Check if user has access to a model based on their plan.
     If model_id is None, returns list of accessible model IDs.
@@ -113,7 +110,7 @@ def get_free_plan_models() -> list:
 
 async def record_usage(
     user_id: str,
-    api_key_id: Optional[str],
+    api_key_id: str | None,
     model: str,
     provider: str,
     request: any,

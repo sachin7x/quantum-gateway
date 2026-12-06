@@ -6,25 +6,25 @@ ollama-proxy, LM Studio, vLLM, TGI, LocalAI, Llamafile, etc.
 Models are discovered dynamically from GET {base_url}/models.
 """
 
-from typing import Dict, Any, List
 import time
+from typing import Any
 
 from .base import (
     ModelCapabilities,
     ModelInfo,
+    OpenAICompatibleAdapter,
     ProviderHealth,
     ProviderType,
-    OpenAICompatibleAdapter,
 )
 
 
 class OpenAICompatAdapter(OpenAICompatibleAdapter):
     """Adapter for generic OpenAI-compatible inference endpoints."""
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         super().__init__(config)
         self.provider_name = config.get("name", "openai-compat")
-        self._model_cache: List[ModelInfo] = []
+        self._model_cache: list[ModelInfo] = []
         self._cache_time = 0.0
         self._cache_ttl = float(config.get("model_cache_ttl", 300))
 
@@ -43,7 +43,7 @@ class OpenAICompatAdapter(OpenAICompatibleAdapter):
             max_output=8192,
         )
 
-    async def list_models(self) -> List[ModelInfo]:
+    async def list_models(self) -> list[ModelInfo]:
         """List models from the upstream /models endpoint with caching."""
         now = time.time()
         if self._model_cache and (now - self._cache_time) < self._cache_ttl:

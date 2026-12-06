@@ -2,13 +2,11 @@
 Database connection for Quantum Gateway.
 """
 
-from contextlib import asynccontextmanager
-from typing import AsyncGenerator, Optional
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy.orm import declarative_base
-from sqlalchemy import inspect, text
-from sqlalchemy.exc import ProgrammingError, OperationalError
 import os
+from collections.abc import AsyncGenerator
+
+from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from .models import Base
 
@@ -47,7 +45,6 @@ async def init_db():
             error_msg = str(e).lower()
             if "already exists" not in error_msg and "duplicate" not in error_msg:
                 raise
-            print(f"Warning: Some database objects already exist: {e}")
 
 
 async def close_db():

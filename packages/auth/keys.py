@@ -2,13 +2,12 @@
 API Key handling for Quantum Gateway.
 """
 
-import os
-import secrets
 import hashlib
 import hmac
-from argon2 import PasswordHasher
-from typing import Tuple
+import os
+import secrets
 
+from argon2 import PasswordHasher
 
 # Argon2id hasher for API keys
 ph = PasswordHasher(
@@ -20,13 +19,13 @@ ph = PasswordHasher(
 )
 
 
-def generate_api_key() -> Tuple[str, str]:
+def generate_api_key() -> tuple[str, str]:
     """
     Generate a new API key.
     Returns: (plaintext_key, key_prefix)
     """
     # Generate 32 bytes of entropy
-    entropy = secrets.token_bytes(32)
+    secrets.token_bytes(32)
     
     # Create key: qg_live_<base64url_entropy>_<hmac_signature>
     key_body = secrets.token_urlsafe(24)  # 24 chars = ~144 bits
@@ -38,7 +37,7 @@ def generate_api_key() -> Tuple[str, str]:
         key_body.encode(),
         hashlib.sha256
     ).digest()
-    sig_b64 = secrets.token_urlsafe(16)  # Use URL-safe base64
+    secrets.token_urlsafe(16)  # Use URL-safe base64
     
     # Actually use proper HMAC for signature
     signature = hmac.new(

@@ -3,25 +3,25 @@ JWT token handling for Quantum Gateway.
 """
 
 import os
-from datetime import datetime, timedelta
-from typing import Optional, Dict, Any
-from jose import jwt, JWTError
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from jose import JWTError, jwt
 
 
-def _read_secret(path: str) -> Optional[str]:
+def _read_secret(path: str) -> str | None:
     """Read secret from file path."""
     # Handle file:// scheme
     if path.startswith("file://"):
         path = path[7:]
     try:
-        with open(path, 'r') as f:
+        with open(path) as f:
             content = f.read()
             # Don't strip - PEM files need their newlines
             return content
-    except (FileNotFoundError, IOError, OSError) as e:
-        print(f"Warning: Could not read secret from {path}: {e}")
+    except (FileNotFoundError, OSError):
         return None
 
 
@@ -48,11 +48,10 @@ def load_or_generate_keys():
                 public_key_pem.encode(),
             )
             return private_key, public_key, private_key_pem, public_key_pem
-        except Exception as e:
-            print(f"Warning: Failed to load keys from PEM: {e}")
+        except Exception:
+            pass
     
     # Fallback: Generate new keys (for development only)
-    print("Generating new RSA keys for development")
     private_key = rsa.generate_private_key(
         public_exponent=65537,
         key_size=2048,
@@ -80,23 +79,23 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 15
 REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 
-def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
     """Create JWT access token."""
     to_encode = data.copy()
-    expire = datetime.utcnow() + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.update({"exp": expire, "type": "access"})
     return jwt.encode(to_encode, PRIVATE_KEY_PEM, algorithm=ALGORITHM)
 
 
-def create_refresh_token(data: Dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
+def create_refresh_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
     """Create JWT refresh token."""
     to_encode = data.copy()
-    expire = datetime.utcnow() + (expires_delta or timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS))
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS))
     to_encode.update({"exp": expire, "type": "refresh"})
     return jwt.encode(to_encode, PRIVATE_KEY_PEM, algorithm=ALGORITHM)
 
 
-def decode_token(token: str) -> Optional[Dict[str, Any]]:
+def decode_token(token: str) -> dict[str, Any] | None:
     """Decode and validate JWT token."""
     try:
         payload = jwt.decode(token, PUBLIC_KEY_PEM, algorithms=[ALGORITHM])
@@ -105,7 +104,7 @@ def decode_token(token: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def verify_token(token: str) -> Optional[Dict[str, Any]]:
+def verify_token(token: str) -> dict[str, Any] | None:
     """Verify token and return payload if valid."""
     payload = decode_token(token)
     if not payload:
@@ -115,11 +114,11 @@ def verify_token(token: str) -> Optional[Dict[str, Any]]:
     return payload
 
 
-def get_public_key_jwks() -> Dict[str, Any]:
+def get_public_key_jwks() -> dict[str, Any]:
     """Get public key in JWKS format."""
-    from cryptography.hazmat.primitives.asymmetric import rsa
-    from cryptography.hazmat.primitives import serialization
     import base64
+
+    from cryptography.hazmat.primitives.asymmetric import rsa
     
     if not isinstance(PUBLIC_KEY, rsa.RSAPublicKey):
         return {}

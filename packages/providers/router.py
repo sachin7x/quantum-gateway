@@ -3,19 +3,28 @@ Model router for Quantum Gateway.
 Routes requests to optimal provider based on strategy.
 """
 
-from typing import Dict, Any, List, Optional, Tuple, AsyncGenerator
-from enum import Enum
-from dataclasses import dataclass, field
 import asyncio
+import contextlib
 import time
-import random
 from collections import defaultdict
+from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any
 
-from .base import BaseProviderAdapter, ProviderType, ModelInfo, ProviderHealth, ChatRequest, StreamChunk, ChatResponse
-from .vllm_adapter import VLLMAdapter, GLMVLLMAdapter, QwenVLLMAdapter, LlamaVLLMAdapter, NemotronVLLMAdapter
+from .base import (
+    BaseProviderAdapter,
+    ChatRequest,
+    ChatResponse,
+    ModelInfo,
+    ProviderHealth,
+    ProviderType,
+    StreamChunk,
+)
+from .openai_compat_adapter import OpenAICompatAdapter
 from .openrouter_adapter import OpenRouterAdapter
 from .together_adapter import TogetherAdapter
-from .openai_compat_adapter import OpenAICompatAdapter
+from .vllm_adapter import GLMVLLMAdapter, LlamaVLLMAdapter, NemotronVLLMAdapter, QwenVLLMAdapter
 
 
 class RoutingStrategy(Enum):
@@ -33,9 +42,9 @@ class ProviderEntry:
     adapter: BaseProviderAdapter
     provider_id: str = ""
     priority: int = 100
-    models: List[str] = field(default_factory=list)
+    models: list[str] = field(default_factory=list)
     enabled: bool = True
-    health: Optional[ProviderHealth] = None
+    health: ProviderHealth | None = None
     last_health_check: float = 0
     circuit_breaker_open: bool = False
     circuit_breaker_failures: int = 0
@@ -49,7 +58,7 @@ class RoutingDecision:
     provider_id: str
     model_id: str
     strategy: RoutingStrategy
-    fallback_providers: List[Tuple[str, BaseProviderAdapter]] = field(default_factory=list)
+    fallback_providers: list[tuple[str, BaseProviderAdapter]] = field(default_factory=list)
 
 
 class ModelRouter:
@@ -58,20 +67,20 @@ class ModelRouter:
     """
     
     def __init__(self, default_strategy: RoutingStrategy = RoutingStrategy.CAPABILITY_MATCH):
-        self.providers: Dict[str, ProviderEntry] = {}
-        self.model_to_providers: Dict[str, List[str]] = defaultdict(list)
+        self.providers: dict[str, ProviderEntry] = {}
+        self.model_to_providers: dict[str, list[str]] = defaultdict(list)
         self.default_strategy = default_strategy
-        self.round_robin_counters: Dict[str, int] = defaultdict(int)
+        self.round_robin_counters: dict[str, int] = defaultdict(int)
         self.health_check_interval = 30.0  # seconds
         self.circuit_breaker_threshold = 5
         self.circuit_breaker_timeout = 60.0  # seconds
-        self._health_check_task: Optional[asyncio.Task] = None
+        self._health_check_task: asyncio.Task | None = None
     
     def register_provider(
         self,
         provider_id: str,
         adapter: BaseProviderAdapter,
-        models: List[str],
+        models: list[str],
         priority: int = 100,
         enabled: bool = True,
     ):
@@ -110,10 +119,8 @@ class ModelRouter:
         """Stop background health checks."""
         if self._health_check_task and not self._health_check_task.done():
             self._health_check_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._health_check_task
-            except asyncio.CancelledError:
-                pass
     
     async def _health_check_loop(self):
         """Periodic health check for all providers."""
@@ -159,7 +166,7 @@ class ModelRouter:
             if entry.circuit_breaker_failures >= self.circuit_breaker_threshold:
                 entry.circuit_breaker_open = True
     
-    def get_available_providers(self, model: str) -> List[ProviderEntry]:
+    def get_available_providers(self, model: str) -> list[ProviderEntry]:
         """Get healthy, enabled providers for a model."""
         provider_ids = self.model_to_providers.get(model, [])
         available = []
@@ -172,8 +179,8 @@ class ModelRouter:
     def route(
         self,
         model: str,
-        strategy: Optional[RoutingStrategy] = None,
-        required_capabilities: Optional[Dict[str, bool]] = None,
+        strategy: RoutingStrategy | None = None,
+        required_capabilities: dict[str, bool] | None = None,
     ) -> RoutingDecision:
         """Route request to best provider."""
         strategy = strategy or self.default_strategy
@@ -224,7 +231,7 @@ class ModelRouter:
             fallback_providers=[(e.provider_id, e.adapter) for e in fallback],
         )
     
-    def _route_cost_optimized(self, providers: List[ProviderEntry]) -> ProviderEntry:
+    def _route_cost_optimized(self, providers: list[ProviderEntry]) -> ProviderEntry:
         """Select cheapest provider (self-hosted preferred)."""
         # Self-hosted (vLLM, SGLang) are cheapest
         self_hosted = [p for p in providers if p.adapter.provider_type in (ProviderType.VLLM, ProviderType.SGLANG)]
@@ -232,14 +239,14 @@ class ModelRouter:
             return min(self_hosted, key=lambda p: p.priority)
         return min(providers, key=lambda p: p.priority)
     
-    def _route_latency_optimized(self, providers: List[ProviderEntry]) -> ProviderEntry:
+    def _route_latency_optimized(self, providers: list[ProviderEntry]) -> ProviderEntry:
         """Select lowest latency provider."""
         with_health = [p for p in providers if p.health and p.health.latency_ms > 0]
         if with_health:
             return min(with_health, key=lambda p: p.health.latency_ms)
         return providers[0]
     
-    def _route_capability_match(self, providers: List[ProviderEntry], required: Dict[str, bool]) -> ProviderEntry:
+    def _route_capability_match(self, providers: list[ProviderEntry], required: dict[str, bool]) -> ProviderEntry:
         """Select provider with best capability match."""
         # Score providers by how many required capabilities they have
         scored = []
@@ -250,21 +257,21 @@ class ModelRouter:
         scored.sort(key=lambda x: (-x[0], x[1].priority))
         return scored[0][1]
     
-    def _route_availability(self, providers: List[ProviderEntry]) -> ProviderEntry:
+    def _route_availability(self, providers: list[ProviderEntry]) -> ProviderEntry:
         """Select provider with highest capacity."""
         with_health = [p for p in providers if p.health and p.health.capacity_available > 0]
         if with_health:
             return max(with_health, key=lambda p: p.health.capacity_available)
         return providers[0]
     
-    def _route_round_robin(self, model: str, providers: List[ProviderEntry]) -> ProviderEntry:
+    def _route_round_robin(self, model: str, providers: list[ProviderEntry]) -> ProviderEntry:
         """Round-robin selection."""
         counter = self.round_robin_counters[model]
         selected = providers[counter % len(providers)]
         self.round_robin_counters[model] = (counter + 1) % len(providers)
         return selected
     
-    def _route_priority(self, providers: List[ProviderEntry]) -> ProviderEntry:
+    def _route_priority(self, providers: list[ProviderEntry]) -> ProviderEntry:
         """Select by priority."""
         return min(providers, key=lambda p: p.priority)
     
@@ -284,7 +291,7 @@ class ModelRouter:
             last_error = e
         
         # Try fallbacks
-        for fallback_id, fallback_adapter in decision.fallback_providers:
+        for _fallback_id, fallback_adapter in decision.fallback_providers:
             try:
                 result = await fallback_adapter.chat_completions(request)
                 return result
@@ -295,7 +302,7 @@ class ModelRouter:
         # All failed
         raise last_error or RuntimeError("All providers failed")
     
-    def get_model_info(self, model: str) -> Optional[ModelInfo]:
+    def get_model_info(self, model: str) -> ModelInfo | None:
         """Get model info from any provider that has it."""
         for provider_id in self.model_to_providers.get(model, []):
             entry = self.providers.get(provider_id)
@@ -309,7 +316,7 @@ class ModelRouter:
                 )
         return None
     
-    def list_all_models(self) -> Dict[str, List[str]]:
+    def list_all_models(self) -> dict[str, list[str]]:
         """List all models grouped by provider."""
         return {pid: entry.models for pid, entry in self.providers.items() if entry.enabled}
 
@@ -345,7 +352,7 @@ class ModelRouter:
                 )
         return len(model_ids)
 
-    async def sync_all_models(self) -> Dict[str, int]:
+    async def sync_all_models(self) -> dict[str, int]:
         """Sync models for all providers that don't have static model lists."""
         results = {}
         for provider_id, entry in self.providers.items():
@@ -355,7 +362,7 @@ class ModelRouter:
 
 
 # Factory function to create router with default providers
-def create_default_router(config: Dict[str, Any]) -> ModelRouter:
+def create_default_router(config: dict[str, Any]) -> ModelRouter:
     """Create router with configured providers."""
     router = ModelRouter()
     

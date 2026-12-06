@@ -2,14 +2,14 @@
 Authentication models for Quantum Gateway.
 """
 
-from dataclasses import dataclass, field
-from typing import Optional, List
-from datetime import datetime
-from enum import Enum
 import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import StrEnum
+from typing import Optional
 
 
-class Role(str, Enum):
+class Role(StrEnum):
     ADMIN = "admin"
     DEVELOPER = "developer"
     VIEWER = "viewer"
@@ -20,7 +20,7 @@ class Role(str, Enum):
 RoleEnum = Role
 
 
-class SubscriptionStatus(str, Enum):
+class SubscriptionStatus(StrEnum):
     ACTIVE = "active"
     PAST_DUE = "past_due"
     CANCELED = "canceled"
@@ -35,25 +35,25 @@ class Organization:
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     plan: str = "free"
     settings: dict = field(default_factory=dict)
-    created_at: datetime = field(default_factory=datetime.utcnow)
-    updated_at: datetime = field(default_factory=datetime.utcnow)
-    stripe_customer_id: Optional[str] = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    stripe_customer_id: str | None = None
 
 
 @dataclass
 class User:
     email: str
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    name: Optional[str] = None
+    name: str | None = None
     password_hash: str = ""
     role: Role = Role.DEVELOPER
-    email_verified: Optional[datetime] = None
-    organization_id: Optional[str] = None
+    email_verified: datetime | None = None
+    organization_id: str | None = None
     organization: Optional["Organization"] = None
     max_streams: int = 1
     plan: str = "starter"
-    created_at: datetime = field(default_factory=datetime.utcnow)
-    updated_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -63,11 +63,11 @@ class APIKey:
     name: str
     user_id: str
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    scopes: List[str] = field(default_factory=lambda: ["chat:write", "models:read"])
-    last_used: Optional[datetime] = None
-    expires_at: Optional[datetime] = None
-    revoked_at: Optional[datetime] = None
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    scopes: list[str] = field(default_factory=lambda: ["chat:write", "models:read"])
+    last_used: datetime | None = None
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     user: Optional["User"] = None
-    organization_id: Optional[str] = None
+    organization_id: str | None = None
     organization: Optional["Organization"] = None

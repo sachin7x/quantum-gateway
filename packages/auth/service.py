@@ -2,13 +2,13 @@
 Authentication service for Quantum Gateway.
 """
 
-from typing import Optional, List
-from datetime import datetime
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
-from sqlalchemy.orm import selectinload
+from datetime import datetime, timezone
 
-from packages.database.models import User, APIKey, Organization
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from packages.database.models import APIKey, Organization, User
+
 from .keys import generate_api_key, hash_api_key
 
 
@@ -23,8 +23,8 @@ class AuthService:
         self,
         email: str,
         password_hash: str,
-        name: Optional[str] = None,
-        organization_id: Optional[str] = None,
+        name: str | None = None,
+        organization_id: str | None = None,
     ):
         from packages.database.models import User
         user = User(
@@ -53,14 +53,13 @@ class AuthService:
         return result.scalar_one_or_none()
     
     async def update_user(self, user_id: str, **kwargs):
-        from packages.database.models import User
         user = await self.get_user(user_id)
         if not user:
             return None
         for key, value in kwargs.items():
             if hasattr(user, key):
                 setattr(user, key, value)
-        user.updated_at = datetime.utcnow()
+        user.updated_at = datetime.now(timezone.utc)
         await self.db.commit()
         await self.db.refresh(user)
         return user
@@ -70,12 +69,10 @@ class AuthService:
         self,
         user_id: str,
         name: str,
-        scopes: Optional[List[str]] = None,
-        expires_at: Optional[datetime] = None,
-        organization_id: Optional[str] = None,
+        scopes: list[str] | None = None,
+        expires_at: datetime | None = None,
+        organization_id: str | None = None,
     ):
-        from packages.database.models import APIKey
-        from .keys import generate_api_key, hash_api_key
         plaintext, prefix = generate_api_key()
         key_hash = hash_api_key(plaintext)
         
@@ -94,35 +91,31 @@ class AuthService:
         return api_key, plaintext
     
     async def get_api_key_by_prefix(self, prefix: str):
-        from packages.database.models import APIKey
         result = await self.db.execute(
             select(APIKey).where(APIKey.prefix == prefix)
         )
         return result.scalar_one_or_none()
     
     async def get_user_api_keys(self, user_id: str):
-        from packages.database.models import APIKey
         result = await self.db.execute(
             select(APIKey).where(APIKey.user_id == user_id).order_by(APIKey.created_at.desc())
         )
         return list(result.scalars().all())
     
     async def revoke_api_key(self, key_id: str, user_id: str):
-        from packages.database.models import APIKey
         result = await self.db.execute(
             update(APIKey)
             .where(APIKey.id == key_id, APIKey.user_id == user_id)
-            .values(revoked_at=datetime.utcnow())
+            .values(revoked_at=datetime.now(timezone.utc))
         )
         await self.db.commit()
         return result.rowcount > 0
     
     async def update_api_key_last_used(self, key_id: str):
-        from packages.database.models import APIKey
         await self.db.execute(
             update(APIKey)
             .where(APIKey.id == key_id)
-            .values(last_used=datetime.utcnow())
+            .values(last_used=datetime.now(timezone.utc))
         )
         await self.db.commit()
     
@@ -133,7 +126,6 @@ class AuthService:
         slug: str,
         owner_id: str,
     ):
-        from packages.database.models import Organization
         org = Organization(
             name=name,
             slug=slug,
@@ -152,7 +144,6 @@ class AuthService:
         return org
     
     async def get_organization(self, org_id: str):
-        from packages.database.models import Organization
         result = await self.db.execute(
             select(Organization).where(Organization.id == org_id)
         )
