@@ -187,7 +187,8 @@ async def handle_subscription_deleted(event: stripe.Event, db_session):
     subscription = result.scalar_one_or_none()
     if subscription:
         subscription.status = SubscriptionStatusEnum.CANCELED
-        subscription.updated_at = datetime.now(timezone.utc)
+        # Columns are naive DateTime — store naive UTC, not aware.
+        subscription.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
         await db_session.commit()
     _logger.info("webhook_subscription_deleted", subscription_id=sub.id)
 

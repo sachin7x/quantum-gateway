@@ -1,8 +1,9 @@
 'use client'
 
 import { useState } from 'react'
+import { Edit, Plus, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { Layout, Sidebar, Header, Content, Card, StatCard } from './components/ui'
+import { Layout, Sidebar, Header, Content, Card, StatCard } from '../components/ui'
 
 const users = [
   { id: '1', email: 'user1@example.com', name: 'John Doe', role: 'admin', plan: 'professional', created: '2024-01-15', status: 'active' },
@@ -17,19 +18,33 @@ const plans = [
   { id: '4', name: 'Enterprise', price: 999, streams: 8, context: '262K', users: 2 },
 ]
 
+
+function DemoBanner() {
+  return (
+    <div className="rounded-lg border border-yellow-300 bg-yellow-50 px-4 py-3 text-sm text-yellow-800 dark:border-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200">
+      Demo data — this admin panel is not connected to a live data source yet.
+      Users, plans, providers and analytics below are placeholders, not real
+      accounts or revenue.
+    </div>
+  )
+}
+
 export default function Admin() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [activeTab, setActiveTab] = useState<'users' | 'plans' | 'providers' | 'analytics'>('users')
 
   return (
     <Layout sidebarOpen={sidebarOpen} onSidebarToggle={() => setSidebarOpen(!sidebarOpen)}>
-      <Sidebar open={sidebarOpen} activeTab={activeTab} onTabChange={setActiveTab} />
+      <Sidebar open={sidebarOpen} activeTab={activeTab} onTabChange={(tab: string) => setActiveTab(tab as 'users' | 'plans' | 'providers' | 'analytics')} onClose={() => setSidebarOpen(false)} />
       <Header onMenuClick={() => setSidebarOpen(!sidebarOpen)} />
       <Content>
-        {activeTab === 'users' && <UsersTab />}
+        <div className="space-y-6">
+          <DemoBanner />
+          {activeTab === 'users' && <UsersTab />}
         {activeTab === 'plans' && <PlansTab />}
         {activeTab === 'providers' && <ProvidersTab />}
-        {activeTab === 'analytics' && <AnalyticsTab />}
+          {activeTab === 'analytics' && <AnalyticsTab />}
+        </div>
       </Content>
     </Layout>
   )
@@ -40,7 +55,7 @@ function UsersTab() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Users</h2>
-        <button className="btn-primary">
+        <button className="btn-primary disabled:opacity-50" disabled title="Demo data — admin actions are not connected yet">
           <Plus className="h-4 w-4 mr-2" />
           Invite User
         </button>
@@ -82,10 +97,10 @@ function UsersTab() {
                   </td>
                   <td className="py-4">
                     <div className="flex items-center gap-2">
-                      <button className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800" aria-label="Edit user">
+                      <button className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50" disabled title="Demo data — not connected" aria-label="Edit user">
                         <Edit className="h-4 w-4" />
                       </button>
-                      <button className="p-2 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20" aria-label="Delete user">
+                      <button className="p-2 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50" disabled title="Demo data — not connected" aria-label="Delete user">
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
@@ -105,7 +120,7 @@ function PlansTab() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Plans</h2>
-        <button className="btn-primary">
+        <button className="btn-primary disabled:opacity-50" disabled title="Demo data — admin actions are not connected yet">
           <Plus className="h-4 w-4 mr-2" />
           Create Plan
         </button>
@@ -124,7 +139,7 @@ function PlansTab() {
               <div className="flex justify-between"><span>Users</span><span className="font-medium">{plan.users}</span></div>
             </div>
             <div className="mt-4 pt-4 border-t border-gray-200 dark:border-dark-border">
-              <button className="btn-secondary w-full text-sm">Edit Plan</button>
+              <button className="btn-secondary w-full text-sm disabled:opacity-50" disabled title="Demo data — not connected">Edit Plan</button>
             </div>
           </Card>
         ))}
@@ -163,7 +178,7 @@ function ProvidersTab() {
               <div className="flex justify-between"><span>Model</span><span className="font-medium font-mono">{provider.model}</span></div>
               <div className="flex justify-between"><span>URL</span><span className="font-mono text-xs truncate max-w-[150px]">{provider.url}</span></div>
             </div>
-            <button className="btn-secondary w-full mt-4 text-sm">View Details</button>
+            <button className="btn-secondary w-full mt-4 text-sm disabled:opacity-50" disabled title="Demo data — not connected">View Details</button>
           </Card>
         ))}
       </div>
@@ -177,47 +192,25 @@ function AnalyticsTab() {
       <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Analytics</h2>
       
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <StatCard title="Total Users" value="24" change="+12%" trend="up" />
-        <StatCard title="Active Users (24h)" value="18" change="+8%" trend="up" />
-        <StatCard title="Total Requests" value="12,345" change="+12%" trend="up" />
-        <StatCard title="Revenue" value="$2,450" change="+5%" trend="up" />
+        <StatCard title="Total Users" value="—" sub="Live stats not connected" />
+        <StatCard title="Active Users (24h)" value="—" sub="Live stats not connected" />
+        <StatCard title="Total Requests" value="—" sub="Live stats not connected" />
+        <StatCard title="Revenue" value="—" sub="Live stats not connected" />
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Revenue Over Time">
-          <div className="h-64 flex items-end justify-around p-4">
-            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, i) => (
-              <div key={day} className="flex flex-col items-center gap-1">
-                <div 
-                  className="w-8 bg-primary-500 rounded-t transition-all hover:bg-primary-600"
-                  style={{ height: `${[20, 45, 30, 55, 40, 60, 35][i]}%` }}
-                />
-                <span className="text-xs text-gray-500">{day}</span>
-              </div>
-            ))}
-          </div>
+          <p className="py-8 text-center text-sm text-gray-500">
+            Revenue history is not available — no billing data source is
+            connected to the admin panel yet.
+          </p>
         </Card>
         
         <Card title="Users by Plan">
-          <div className="space-y-3">
-            {[
-              { plan: 'Free', users: '120', color: 'bg-gray-500' },
-              { plan: 'Starter', users: '45', color: 'bg-blue-500' },
-              { plan: 'Developer', users: '22', color: 'bg-green-500' },
-              { plan: 'Professional', users: '8', color: 'bg-purple-500' },
-              { plan: 'Enterprise', users: '3', color: 'bg-yellow-500' },
-            ].map((item) => (
-              <div key={item.plan} className="flex items-center justify-between">
-                <span className="text-sm font-medium">{item.plan}</span>
-                <div className="flex items-center gap-2">
-                  <div className={`w-24 h-2 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden`}>
-                    <div className={`h-full ${item.color} rounded-full`} style={{ width: '80%' }} />
-                  </div>
-                  <span className="text-sm text-gray-500">{item.users}</span>
-                </div>
-              </div>
-            ))}
-          </div>
+          <p className="py-8 text-center text-sm text-gray-500">
+            Plan breakdown is not available — no user data source is
+            connected to the admin panel yet.
+          </p>
         </Card>
       </div>
     </div>

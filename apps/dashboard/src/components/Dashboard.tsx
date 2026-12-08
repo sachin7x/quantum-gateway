@@ -1,106 +1,164 @@
 'use client'
 
-import { useState } from 'react'
-import { Layout, Sidebar, Header, Content, Card, StatCard, APIKeyManager, UsageCharts, ModelPlayground } from './ui'
+import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { AppShell, DashboardTab } from './AppShell'
+import { BillingDashboard } from './BillingDashboard'
+import { Card, StatCard, APIKeyManager, UsageCharts, ModelPlayground } from './ui'
+import { apiFetch, getAccessToken, getStoredUser } from '@/lib/auth'
+
+interface UsageSummary {
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  total_cost_cents: number
+  by_model: Record<string, { requests: number; tokens: number; cost_cents: number }>
+  by_provider: Record<string, { requests: number; tokens: number; cost_cents: number }>
+  period_start: string
+  period_end: string
+}
 
 export function Dashboard() {
-  const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [activeTab, setActiveTab] = useState<'overview' | 'keys' | 'usage' | 'playground' | 'billing'>('overview')
+  const router = useRouter()
+  const [activeTab, setActiveTab] = useState<DashboardTab>('overview')
+  const [userEmail, setUserEmail] = useState<string | undefined>(undefined)
+  const [checked, setChecked] = useState(false)
 
-  const handleTabChange = (tab: string) => {
-    setActiveTab(tab as 'overview' | 'keys' | 'usage' | 'playground' | 'billing')
-  }
+  useEffect(() => {
+    if (!getAccessToken()) {
+      router.replace('/login')
+      return
+    }
+    const u = getStoredUser()
+    if (u?.email) setUserEmail(u.email)
+    setChecked(true)
+    // Prefer the server's answer for the displayed email (the stored
+    // token may be an API key with no stored user record).
+    apiFetch('/v1/auth/me')
+      .then(async (res) => {
+        if (res && res.ok) {
+          const me = await res.json()
+          if (me?.email) setUserEmail(me.email)
+        }
+      })
+      .catch(() => {})
+  }, [router])
+
+  if (!checked) return null
 
   return (
-    <Layout sidebarOpen={sidebarOpen} onSidebarToggle={() => setSidebarOpen(!sidebarOpen)}>
-      <Sidebar open={sidebarOpen} activeTab={activeTab} onTabChange={handleTabChange} />
-      <Header onMenuClick={() => setSidebarOpen(!sidebarOpen)} />
-      <Content>
-        {activeTab === 'overview' && <OverviewTab />}
-        {activeTab === 'keys' && <APIKeyManager />}
-        {activeTab === 'usage' && <UsageCharts />}
-        {activeTab === 'playground' && <ModelPlayground />}
-        {activeTab === 'billing' && <BillingTab />}
-      </Content>
-    </Layout>
+    <AppShell
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      userEmail={userEmail}
+    >
+      {activeTab === 'overview' && <OverviewTab />}
+      {activeTab === 'keys' && <APIKeyManager />}
+      {activeTab === 'usage' && <UsageCharts />}
+      {activeTab === 'playground' && <ModelPlayground />}
+      {activeTab === 'billing' && <BillingDashboard />}
+    </AppShell>
   )
 }
 
 function OverviewTab() {
+  const [usage, setUsage] = useState<UsageSummary | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    apiFetch('/v1/billing/usage/summary')
+      .then(async (res) => {
+        if (!res) return
+        if (!res.ok) {
+          setError('Could not load usage data.')
+          return
+        }
+        setUsage(await res.json())
+      })
+      .catch(() => setError('Could not reach the gateway.'))
+      .finally(() => setLoading(false))
+  }, [])
+
+  const totalTokens =
+    (usage?.prompt_tokens || 0) + (usage?.completion_tokens || 0)
+  const models = usage
+    ? Object.entries(usage.by_model).sort(
+        (a, b) => b[1].requests - a[1].requests,
+      )
+    : []
+  const providers = usage
+    ? Object.entries(usage.by_provider).sort(
+        (a, b) => b[1].requests - a[1].requests,
+      )
+    : []
+
   return (
     <div className="space-y-6">
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <StatCard title="Total Requests" value="12,345" change="+12%" trend="up" />
-        <StatCard title="Tokens Used" value="2.4M" change="+8%" trend="up" />
-        <StatCard title="Avg Latency" value="245ms" change="-5%" trend="down" />
-        <StatCard title="Error Rate" value="0.3%" change="-0.1%" trend="down" />
+        <StatCard
+          title="Total Requests"
+          value={loading ? '…' : (usage?.requests ?? 0).toLocaleString()}
+        />
+        <StatCard
+          title="Tokens Used"
+          value={loading ? '…' : totalTokens.toLocaleString()}
+        />
+        {/* No real source for these two yet — show a dash, never a
+            invented number or a fake trend. */}
+        <StatCard title="Avg Latency" value="—" sub="Not tracked yet" />
+        <StatCard title="Error Rate" value="—" sub="Not tracked yet" />
       </div>
+      {error && <p className="text-sm text-red-600">{error}</p>}
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Recent Activity">
-          <div className="space-y-2">
-            <div className="flex justify-between text-sm">
-              <span>glm-4-flash</span>
-              <span className="text-green-500">2.1s</span>
+          {loading ? (
+            <p className="text-sm text-gray-500">Loading…</p>
+          ) : models.length === 0 ? (
+            <p className="text-sm text-gray-500">
+              No requests recorded this month yet. Send a chat completion and
+              it will show up here.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {models.map(([model, d]) => (
+                <div key={model} className="flex justify-between text-sm">
+                  <span className="font-mono">{model}</span>
+                  <span className="text-gray-500">
+                    {d.requests.toLocaleString()} requests
+                  </span>
+                </div>
+              ))}
             </div>
-            <div className="flex justify-between text-sm">
-              <span>qwen2.5-72b</span>
-              <span className="text-blue-500">1.8s</span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span>deepseek-v4.1</span>
-              <span className="text-purple-500">3.2s</span>
-            </div>
-          </div>
+          )}
         </Card>
         <Card title="Provider Health">
-          <div className="space-y-2">
-            <ProviderStatus name="vLLM GLM" status="healthy" />
-            <ProviderStatus name="OpenRouter" status="healthy" />
-            <ProviderStatus name="Together.ai" status="degraded" />
-          </div>
+          {loading ? (
+            <p className="text-sm text-gray-500">Loading…</p>
+          ) : providers.length === 0 ? (
+            <p className="text-sm text-gray-500">
+              No provider usage recorded this month yet.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {providers.map(([provider, d]) => (
+                <div
+                  key={provider}
+                  className="flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="text-green-500">●</span>
+                    <span>{provider}</span>
+                  </span>
+                  <span className="text-sm text-gray-500">
+                    {d.requests.toLocaleString()} requests
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       </div>
     </div>
-  )
-}
-
-function ProviderStatus({ name, status }: { name: string; status: 'healthy' | 'degraded' | 'down' }) {
-  const colors = {
-    healthy: 'text-green-500',
-    degraded: 'text-yellow-500',
-    down: 'text-red-500',
-  }
-  return (
-    <div className="flex items-center justify-between">
-      <span>{name}</span>
-      <span className={colors[status]}>● {status}</span>
-    </div>
-  )
-}
-
-function BillingTab() {
-  return (
-    <Card title="Billing & Subscription">
-      <div className="space-y-4">
-        <div className="p-4 bg-green-50 dark:bg-green-900/20 rounded-lg">
-          <h4 className="font-medium text-green-800 dark:text-green-200">Professional Plan</h4>
-          <p className="text-sm text-green-600 dark:text-green-400">$199/month • 4 concurrent streams • 262K context</p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          <div className="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg">
-            <p className="text-sm text-gray-500">Current Period</p>
-            <p className="text-2xl font-bold">$199.00</p>
-          </div>
-          <div className="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg">
-            <p className="text-sm text-gray-500">Usage This Month</p>
-            <p className="text-2xl font-bold">$0.00</p>
-          </div>
-          <div className="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg">
-            <p className="text-sm text-gray-500">Next Billing</p>
-            <p className="text-2xl font-bold">Dec 15, 2024</p>
-          </div>
-        </div>
-      </div>
-    </Card>
   )
 }

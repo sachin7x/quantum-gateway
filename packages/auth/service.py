@@ -59,7 +59,8 @@ class AuthService:
         for key, value in kwargs.items():
             if hasattr(user, key):
                 setattr(user, key, value)
-        user.updated_at = datetime.now(timezone.utc)
+        # Columns are naive DateTime — store naive UTC, not aware.
+        user.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
         await self.db.commit()
         await self.db.refresh(user)
         return user
@@ -106,7 +107,7 @@ class AuthService:
         result = await self.db.execute(
             update(APIKey)
             .where(APIKey.id == key_id, APIKey.user_id == user_id)
-            .values(revoked_at=datetime.now(timezone.utc))
+            .values(revoked_at=datetime.now(timezone.utc).replace(tzinfo=None))
         )
         await self.db.commit()
         return result.rowcount > 0
@@ -115,7 +116,7 @@ class AuthService:
         await self.db.execute(
             update(APIKey)
             .where(APIKey.id == key_id)
-            .values(last_used=datetime.now(timezone.utc))
+            .values(last_used=datetime.now(timezone.utc).replace(tzinfo=None))
         )
         await self.db.commit()
     

@@ -16,19 +16,21 @@ export function Layout({
 }) {
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-dark-bg">
-      <Sidebar open={sidebarOpen} />
       <div className={cn(
         "transition-all duration-300",
         sidebarOpen ? "lg:pl-64" : "lg:pl-16"
       )}>
-        <Header onMenuClick={onSidebarToggle} />
         <main className="p-6">{children}</main>
       </div>
     </div>
   )
 }
 
-export function Sidebar({ open, activeTab, onTabChange }: { open: boolean; activeTab: string; onTabChange: (tab: string) => void }) {
+export function Sidebar({ open, activeTab, onTabChange, onClose }: { open: boolean; activeTab: string; onTabChange: (tab: string) => void; onClose?: () => void }) {
+  const go = (tab: string) => {
+    onTabChange(tab)
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) onClose?.()
+  }
   const navItems = [
     { id: 'users', label: 'Users', icon: Users },
     { id: 'plans', label: 'Plans', icon: CreditCard },
@@ -37,8 +39,13 @@ export function Sidebar({ open, activeTab, onTabChange }: { open: boolean; activ
   ]
 
   return (
+    <>
+      {open && (
+        <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={onClose} aria-hidden="true" />
+      )}
     <aside className={cn(
       "fixed inset-y-0 left-0 z-50 w-64 bg-white dark:bg-dark-card border-r border-gray-200 dark:border-dark-border transition-all duration-300",
+      open ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
       !open && "lg:w-16"
     )}>
       <div className="flex h-16 items-center justify-between px-4 border-b border-gray-200 dark:border-dark-border">
@@ -56,7 +63,7 @@ export function Sidebar({ open, activeTab, onTabChange }: { open: boolean; activ
         {navItems.map((item) => (
           <button
             key={item.id}
-            onClick={() => onTabChange(item.id)}
+            onClick={() => go(item.id)}
             className={cn(
               "w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
               activeTab === item.id
@@ -91,6 +98,7 @@ export function Sidebar({ open, activeTab, onTabChange }: { open: boolean; activ
         )}
       </div>
     </aside>
+    </>
   )
 }
 
@@ -143,6 +151,7 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
           </div>
         </div>
       </div>
+      </div>
     </header>
   )
 }
@@ -164,24 +173,29 @@ export function Card({ title, children, className = "" }: { title?: string; chil
   )
 }
 
-export function StatCard({ title, value, change, trend }: { title: string; value: string; change: string; trend: 'up' | 'down' }) {
+export function StatCard({ title, value, change, trend, good, sub }: { title: string; value: string; change?: string; trend?: 'up' | 'down'; good?: boolean; sub?: string }) {
+  // Colour means good/bad, not up/down: a falling latency or error rate
+  // is an improvement (green). Pass `good` explicitly where known.
+  const isGood = good !== undefined ? good : trend !== 'down'
   return (
     <Card>
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
           <p className="text-sm text-gray-500 dark:text-gray-400">{title}</p>
           <p className="text-3xl font-bold text-gray-900 dark:text-white mt-1">{value}</p>
+          {sub && <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">{sub}</p>}
         </div>
-        <div className={cn("text-sm font-medium", trend === 'up' ? "text-green-600" : "text-red-600")}>
-          {trend === 'up' ? '↑' : '↓'} {change}
-        </div>
+        {change && (
+          <div className={cn("shrink-0 pt-1 text-sm font-medium", isGood ? "text-green-600" : "text-red-600")}>
+            {trend === 'up' ? '↑' : '↓'} {change}
+          </div>
+        )}
       </div>
     </Card>
   )
 }
 
 // Utility Components
-const cn = (...classes: (string | boolean | undefined)[]) => classes.filter(Boolean).join(' ')
 
 const btnPrimary = "inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
 const btnSecondary = "inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2"

@@ -24,12 +24,11 @@ ph = PasswordHasher()
 
 DEV_EMAIL = "dev@quantum-gateway.local"
 DEV_PLAN_NAME = "dev-pro"
-# Models granted to the dev plan (must exist on a registered provider)
+# Models granted to the dev plan — verified live against the local
+# ollama-proxy upstream on 8 Dec 2026 (others in its catalog 404/402/429).
 DEV_MODELS = [
-    "gemini/gemini-2.5-flash",
-    "groq/llama-3.3-70b-versatile",
-    "deepseek/deepseek-chat",
-    "openai/gpt-4o-mini",
+    "gemini/gemini-3.5-flash-lite",
+    "numes/deepseek/deepseek-v4.1-flash:free",
 ]
 
 
@@ -95,6 +94,11 @@ async def main() -> None:
             name="dev-key",
             scopes=["chat:write", "models:read", "usage:read"],
         )
+        await db.commit()
+
+        print(f"Dev user: {DEV_EMAIL} / dev-password")
+        print(f"Dev plan:  {DEV_PLAN_NAME}")
+        print(f"API key:   {plaintext}")
 
 
 if __name__ == "__main__":

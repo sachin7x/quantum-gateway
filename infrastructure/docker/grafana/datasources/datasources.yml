@@ -24,7 +24,6 @@ datasources:
         - name: "trace_id"
           matcherRegex: "trace_id=(\\w+)"
           url: "http://localhost:16686/trace/$${__value.raw}"
-          name: "Trace"
 
   - name: Tempo
     type: tempo

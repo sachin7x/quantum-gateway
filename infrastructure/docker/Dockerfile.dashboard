@@ -10,6 +10,9 @@ RUN npm ci --legacy-peer-deps
 # Copy source
 COPY apps/dashboard/ ./
 
+ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=
+
 # Build
 RUN npm run build
 

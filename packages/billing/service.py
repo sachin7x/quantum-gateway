@@ -145,30 +145,62 @@ class BillingService:
         """Process Stripe webhook event with idempotency and ownership verification."""
         event = self.stripe.construct_webhook_event(payload, sig_header)
 
-        # Idempotency: check if event already processed
-        existing = await self.db.execute(
-            select(BillingEvent).where(BillingEvent.stripe_event_id == event.id)
-        )
-        if existing.scalar_one_or_none():
+        if await self._is_event_processed(event.id):
             return {"status": "already_processed", "event_id": event.id}
 
-        # Store billing event
-        billing_event = BillingEvent(
-            type=event.type,
-            amount_cents=getattr(event.data.object, "amount", 0),
-            currency=getattr(event.data.object, "currency", "usd"),
-            stripe_event_id=event.id,
-            payload=event.to_dict(),
-        )
+        event_user_id, event_org_id = await self._resolve_event_ownership(event)
+
+        billing_event = self._create_billing_event(event, event_user_id, event_org_id)
         self.db.add(billing_event)
 
-        # Handle specific event types with ownership verification
-        handler = WEBHOOK_HANDLERS.get(event.type)
-        if handler:
-            await handler(event, self.db)
+        await self._execute_webhook_handler(event)
 
         await self.db.commit()
         return {"status": "processed", "event_id": event.id}
+
+    async def _is_event_processed(self, event_id: str) -> bool:
+        existing = await self.db.execute(
+            select(BillingEvent).where(BillingEvent.stripe_event_id == event_id)
+        )
+        return existing.scalar_one_or_none() is not None
+
+    async def _resolve_event_ownership(self, event) -> tuple:
+        event_user_id = None
+        event_org_id = None
+        try:
+            stripe_customer_id = getattr(event.data.object, "customer", None)
+            if isinstance(stripe_customer_id, str) and stripe_customer_id:
+                _customer = self.stripe.get_customer(stripe_customer_id)
+                _meta = getattr(_customer, "metadata", None) or {}
+                event_user_id = self._parse_uuid(_meta.get("user_id"))
+                event_org_id = self._parse_uuid(_meta.get("organization_id"))
+        except Exception:
+            pass
+        return event_user_id, event_org_id
+
+    def _parse_uuid(self, value) -> uuid.UUID | None:
+        if isinstance(value, str) and value:
+            try:
+                return uuid.UUID(value)
+            except ValueError:
+                return None
+        return None
+
+    def _create_billing_event(self, event, event_user_id, event_org_id) -> BillingEvent:
+        return BillingEvent(
+            type=event.type,
+            amount_cents=getattr(event.data.object, "amount", 0) or 0,
+            currency=getattr(event.data.object, "currency", "usd") or "usd",
+            stripe_event_id=event.id,
+            payload=event.to_dict(),
+            user_id=event_user_id,
+            organization_id=event_org_id,
+        )
+
+    async def _execute_webhook_handler(self, event):
+        handler = WEBHOOK_HANDLERS.get(event.type)
+        if handler:
+            await handler(event, self.db)
     
     async def sync_subscription_from_stripe(self, stripe_subscription: stripe.Subscription):
         """Sync local subscription with Stripe, verifying ownership."""
@@ -208,10 +240,15 @@ class BillingService:
                 plan_result = await self.db.execute(select(Plan).where(Plan.stripe_price_id == price_id))
                 plan = plan_result.scalar_one_or_none()
 
+            if plan is None:
+                # plan_id is NOT NULL: inserting a subscription without a
+                # known plan would fail the DB constraint. Surface it.
+                raise ValueError(f"No local plan for Stripe price {price_id}")
+
             subscription = Subscription(
                 user_id=user.id,
                 organization_id=org.id if org else None,
-                plan_id=plan.id if plan else None,
+                plan_id=plan.id,
                 stripe_subscription_id=stripe_subscription.id,
                 stripe_customer_id=customer.id,
                 status=self._map_stripe_status(stripe_subscription.status),
@@ -234,7 +271,8 @@ class BillingService:
             )
             subscription.cancel_at_period_end = stripe_subscription.cancel_at_period_end
             subscription.trial_end = datetime.fromtimestamp(stripe_subscription.trial_end) if stripe_subscription.trial_end else None
-            subscription.updated_at = datetime.now(timezone.utc)
+            # Columns are naive DateTime — store naive UTC, not aware.
+            subscription.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
         await self.db.commit()
         return subscription

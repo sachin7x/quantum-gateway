@@ -6,6 +6,7 @@ const inter = Inter({ subsets: ['latin'] })
 
 export const metadata: Metadata = {
   title: 'Quantum Gateway Admin',
+  icons: { icon: '/favicon.svg' },
   description: 'Admin panel for Quantum Gateway',
 }
 

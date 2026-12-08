@@ -125,3 +125,13 @@ secrets/
 .nox
 .mypy_cache
 .ruff_cache
+
+# Next.js
+.next/
+out/
+node_modules/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local backup snapshots
+*.bak-*
