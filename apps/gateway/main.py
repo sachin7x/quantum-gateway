@@ -1182,27 +1182,39 @@ WEBHOOK_TIMESTAMP_TOLERANCE = int(os.getenv("STRIPE_WEBHOOK_TOLERANCE", "300")) 
 
 
 async def _check_webhook_rate_limit(request: Request) -> None:
-    """Rate limit webhook endpoint to prevent DoS."""
+    """Rate limit webhook endpoint to prevent DoS.
+
+    Fail-open: if Redis is unavailable, allow the request through. Rate
+    limiting is defense-in-depth and must not block legitimate webhooks
+    when the cache is down. HTTPException (e.g. the intentional 429) is
+    re-raised so it reaches FastAPI's error handler.
+    """
     import os
     import redis.asyncio as redis
+    from redis.exceptions import RedisError
 
     redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     r = redis.from_url(redis_url, decode_responses=True)
 
-    # Rate limit by IP (Stripe webhook IPs are known, but defense in depth)
-    client_ip = request.client.host if request.client else "unknown"
-    key = f"webhook_rate:{client_ip}"
+    try:
+        # Rate limit by IP (Stripe webhook IPs are known, but defense in depth)
+        client_ip = request.client.host if request.client else "unknown"
+        key = f"webhook_rate:{client_ip}"
 
-    # 100 requests per minute per IP
-    current = await r.incr(key)
-    if current == 1:
-        await r.expire(key, 60)
+        # 100 requests per minute per IP
+        current = await r.incr(key)
+        if current == 1:
+            await r.expire(key, 60)
 
-    if current > 100:
+        if current > 100:
+            raise HTTPException(status_code=429, detail="Webhook rate limit exceeded")
+    except HTTPException:
+        raise
+    except (RedisError, OSError):
+        # Redis down or unreachable: fail open, allow the webhook through.
+        pass
+    finally:
         await r.aclose()
-        raise HTTPException(status_code=429, detail="Webhook rate limit exceeded")
-
-    await r.aclose()
 
 
 async def _verify_webhook_timestamp(sig_header: str) -> None:
